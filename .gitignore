@@ -1,0 +1,10 @@
+node_modules/
+build/
+dist/
+dist-offline/
+.tmp-offline-build/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example

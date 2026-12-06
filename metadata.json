@@ -1,0 +1,8 @@
+{
+  "name": "三界御劍行",
+  "description": "古卷水墨風格直向《三界九天圖》與 3D 第三人稱御劍斬妖網頁遊戲，踏越人、靈、仙三界九重天關卡。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

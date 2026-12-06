@@ -1,0 +1,90 @@
+name: 自動打包離線單檔版
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-offline-html:
+    name: 打包 Windows 離線單檔 HTML 並發佈
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 檢出專案原始碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Node.js 環境
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安裝專案依賴套件
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: 執行離線單檔打包
+        run: npm run build:offline
+
+      - name: 上傳歷史建置產物（保留 30 天）
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanjie-yujian-offline-${{ github.run_number }}
+          path: dist-offline/三界御劍行-離線單檔版.html
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 發佈或更新最新離線版 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-offline"
+          ASSET="dist-offline/三界御劍行-離線單檔版.html"
+          BUILD_TIME="$(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M (UTC+8)')"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          FILE_SIZE="$(du -h "$ASSET" | cut -f1)"
+
+          cat <<EOF > release-notes.md
+          ## 《三界御劍行》Windows 離線單檔版
+
+          **免安裝、免網路、免開終端機！** 下載下方附件 \`三界御劍行-離線單檔版.html\` 後，直接對檔案**雙擊左鍵**（使用 Microsoft Edge 或 Google Chrome 開啟）即可遊玩。
+
+          - **更新時間**：${BUILD_TIME}
+          - **對應提交**：\`${SHORT_SHA}\` — ${COMMIT_MSG}
+          - **檔案大小**：約 ${FILE_SIZE}（已完整內嵌 3D 引擎與古卷原圖）
+          - **歷史版本**：如需舊版成品，請至上方 **Actions** 分頁下載對應建置紀錄的 Artifacts。
+
+          ### 操作方式
+          - \`A / D\` 或 \`← / →\`：左右橫移閃避妖魔與妖氣彈
+          - 滑鼠游標：控制八卦準星瞄準
+          - 滑鼠左鍵（點擊或按住）：連發長尖青金劍氣
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" \
+              --title "三界御劍行 — 最新 Windows 離線單檔版" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              --latest
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "三界御劍行 — 最新 Windows 離線單檔版" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
