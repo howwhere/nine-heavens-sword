@@ -75,13 +75,13 @@ async function run() {
         assetsInlineLimit: 100_000_000,
         sourcemap: false,
         target: 'es2020',
-        minify: 'esbuild',
+        minify: true,
+        chunkSizeWarningLimit: 5000,
         rollupOptions: {
           input: path.resolve(rootDir, 'src/main.tsx'),
           output: {
             format: 'iife',
             name: 'SanJieYuJianApp',
-            inlineDynamicImports: true,
             entryFileNames: 'bundle.js',
             assetFileNames: 'asset-[name][extname]',
           },
