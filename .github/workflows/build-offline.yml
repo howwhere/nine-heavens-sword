@@ -21,12 +21,13 @@ jobs:
 
     steps:
       - name: 檢出專案原始碼
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: 設定 Node.js 環境
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
+          package-manager-cache: false
 
       - name: 安裝專案依賴套件
         run: |
@@ -40,7 +41,7 @@ jobs:
         run: npm run build:offline
 
       - name: 上傳歷史建置產物（保留 30 天）
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: sanjie-yujian-offline-${{ github.run_number }}
           path: dist-offline/三界御劍行-離線單檔版.html
