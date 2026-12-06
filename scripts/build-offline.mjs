@@ -1,9 +1,11 @@
-import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
+// Must be set to 'production' BEFORE loading @vitejs/plugin-react so JSX compiles
+// against react/jsx-runtime (jsx/jsxs) instead of react/jsx-dev-runtime (jsxDEV),
+// which exports nothing in production builds and works across Windows/macOS/Linux.
+process.env.NODE_ENV = 'production';
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,6 +39,13 @@ function collectFiles(dir, result = []) {
 }
 
 async function run() {
+  const [{ default: tailwindcss }, { default: react }, { build }] =
+    await Promise.all([
+      import('@tailwindcss/vite'),
+      import('@vitejs/plugin-react'),
+      import('vite'),
+    ]);
+
   if (!fs.existsSync(scrollImagePath)) {
     throw new Error(`找不到古卷原圖素材：${scrollImagePath}`);
   }
@@ -53,6 +62,7 @@ async function run() {
     await build({
       root: rootDir,
       configFile: false,
+      mode: 'production',
       base: './',
       publicDir: false,
       logLevel: 'warn',
@@ -107,9 +117,22 @@ async function run() {
       .map((file) => fs.readFileSync(file, 'utf8'))
       .join('\n');
 
-    // Escape closing tags so inline script/style blocks never terminate early inside HTML parser
+    // Guard against React dev JSX runtime leaking into production single-file bundle
+    if (/\bjsxDEV\b/.test(rawJs)) {
+      throw new Error(
+        '驗證失敗：JS 束檔包含開發模式 jsxDEV，請確認以 production 模式編譯',
+      );
+    }
+
+    // Escape closing tags and HTML comment open sequences so inline blocks never
+    // trigger HTML5 parser script termination or script data double-escape state.
     const safeCss = rawCss.replace(/<\/style/gi, '<\\/style');
-    const safeJs = rawJs.replace(/<\/script/gi, '<\\/script');
+    const safeJs = rawJs
+      .replace(/<\/script/gi, '<\\/script')
+      .replace(/<!--/g, '\\x3c!--');
+
+    // Verify the exact final inlined bundle parses cleanly as a classic non-module script (required for file://)
+    new Function(safeJs);
 
     let html = fs.readFileSync(path.resolve(rootDir, 'index.html'), 'utf8');
 
