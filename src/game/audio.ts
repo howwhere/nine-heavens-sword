@@ -336,6 +336,120 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + (isBoss ? 0.26 : 0.18));
   }
+
+  /** 修為突破升級清亮五聲琶音 */
+  public playLevelUp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [440, 523.25, 587.33, 659.25, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = idx >= 4 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(idx === 5 ? 0.14 : 0.085, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + (idx === 5 ? 0.9 : 0.42));
+
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.95);
+    });
+  }
+
+  /** 靈石吸入玉石清響 */
+  public playStoneCollect(pitchStep = 0): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const scale = [783.99, 880, 987.77, 1174.66, 1318.51, 1567.98];
+    const freq = scale[pitchStep % scale.length] * (1 + (Math.random() - 0.5) * 0.02);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.08);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.045, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** 服用丹藥音效（回血溫潤 / 狂靈激昂） */
+  public playPotionUse(kind: 'heal' | 'fury'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    if (kind === 'heal') {
+      [523.25, 659.25, 783.99].forEach((f, i) => {
+        const t = now + i * 0.055;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.09, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.48);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.52);
+      });
+    } else {
+      [196, 293.66, 392, 587.33].forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = i < 2 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(f * 0.85, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 1.25, now + 0.28);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1600, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.055, now + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.45);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.48);
+      });
+    }
+  }
+
+  /** 仙坊購買／換裝／加點清脆玉磬聲 */
+  public playPurchase(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [659.25, 987.77].forEach((f, i) => {
+      const t = now + i * 0.06;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.08, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.25);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

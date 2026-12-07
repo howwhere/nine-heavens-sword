@@ -2,122 +2,113 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
 import type { GameState, StageConfig } from '../data/stages';
 import {
+  FURY_BUFF_DURATION,
+  getStageBossHp,
+  type HealPotionId,
+  type PotionId,
+} from '../data/rpg';
+import {
   BattleEngine,
-  MAX_HP,
   type BattleHudSnapshot,
+  type BattlePlayerLoadout,
   type CrosshairTelemetry,
+  type FloatingDamageEvent,
+  type StageClearResult,
 } from '../game/battleEngine';
+
+export interface LevelUpNotice {
+  level: number;
+  levelsGained: number;
+  key: number;
+}
 
 interface BattleViewProps {
   stage: StageConfig;
   battleKey: number;
   gameState: GameState;
+  loadout: BattlePlayerLoadout;
+  playerLevel: number;
+  levelUpNotice: LevelUpNotice | null;
   isMuted: boolean;
   onToggleMute: () => void;
   onReturnMap: () => void;
-  onStageClear: (killed: number, total: number) => void;
+  onOpenHub: () => void;
+  onStageClear: (result: StageClearResult) => void;
   onGameOver: (killed: number, total: number) => void;
+  onExpGain: (amount: number) => void;
+  onPotionConsumed: (potionId: PotionId) => void;
   onRetryStage: () => void;
   onRestartAll: () => void;
   totalSlainAllStages: number;
 }
 
-/** Ornate octagonal emerald protective Qi Jade Orb SVG (matching game___3b4fe6ac.jfif!) */
-const JadeQiOrb: React.FC<{ active: boolean; index: number }> = ({ active, index }) => (
-  <svg
-    viewBox="0 0 64 64"
-    className={`w-11 h-11 sm:w-12 sm:h-12 transition-all duration-300 ${
-      active ? 'opacity-100 scale-100' : 'opacity-38 scale-90 grayscale'
-    }`}
-    aria-label={active ? `護體真氣玉 ${index + 1} 完好` : `護體真氣玉 ${index + 1} 已碎`}
-  >
-    <defs>
-      <radialGradient id={`jadeGrad-${index}`} cx="36%" cy="30%" r="68%">
-        <stop offset="0%" stopColor={active ? '#c9ffea' : '#8a867e'} />
-        <stop offset="32%" stopColor={active ? '#55d9a5' : '#65625c'} />
-        <stop offset="72%" stopColor={active ? '#1d8a60' : '#3f3d39'} />
-        <stop offset="100%" stopColor={active ? '#0d4a34' : '#252320'} />
-      </radialGradient>
-    </defs>
-    {/* Antique bronze-ink octagonal scalloped bezel */}
-    <polygon
-      points="32,2 44,7 57,20 62,32 57,44 44,57 32,62 20,57 7,44 2,32 7,20 20,7"
-      fill="#383024"
-      stroke="#c9a452"
-      strokeWidth="2.2"
-    />
-    <polygon
-      points="32,6 42,10 54,22 58,32 54,42 42,54 32,58 22,54 10,42 6,32 10,22 22,10"
-      fill="none"
-      stroke="#1e1812"
-      strokeWidth="1.6"
-    />
-    {/* Emerald jade sphere */}
-    <circle
-      cx="32"
-      cy="32"
-      r="21"
-      fill={`url(#jadeGrad-${index})`}
-      stroke="#1d1812"
-      strokeWidth="2"
-    />
-    {/* Inner swirling sheen */}
-    {active ? (
-      <>
-        <ellipse
-          cx="25"
-          cy="23"
-          rx="7.5"
-          ry="4.2"
-          transform="rotate(-28 25 23)"
-          fill="#eafff6"
-          opacity="0.7"
-        />
-        <circle cx="32" cy="32" r="15.5" fill="none" stroke="#9bf4cf" strokeWidth="1" opacity="0.45" />
-      </>
-    ) : (
-      /* Ink shatter crack lines when orb is lost */
-      <path
-        d="M21 16 L31 30 L24 44 M31 30 L45 27 M34 36 L42 47"
-        stroke="#151210"
-        strokeWidth="2"
-        fill="none"
-      />
-    )}
-  </svg>
-);
+interface ActiveFloatingText extends FloatingDamageEvent {
+  bornAt: number;
+  lifeMs: number;
+}
+
+const FLOAT_LIFE_MS = 650;
 
 export const BattleView: React.FC<BattleViewProps> = ({
   stage,
   battleKey,
   gameState,
+  loadout,
+  playerLevel,
+  levelUpNotice,
   isMuted,
   onToggleMute,
   onReturnMap,
+  onOpenHub,
   onStageClear,
   onGameOver,
+  onExpGain,
+  onPotionConsumed,
   onRetryStage,
   onRestartAll,
   totalSlainAllStages,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const heroHpBarRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BattleEngine | null>(null);
+  const floatingTextsRef = useRef<ActiveFloatingText[]>([]);
 
-  const callbacksRef = useRef({ onStageClear, onGameOver });
-  callbacksRef.current = { onStageClear, onGameOver };
+  const callbacksRef = useRef({
+    onStageClear,
+    onGameOver,
+    onExpGain,
+    onPotionConsumed,
+  });
+  callbacksRef.current = {
+    onStageClear,
+    onGameOver,
+    onExpGain,
+    onPotionConsumed,
+  };
+
+  const loadoutRef = useRef(loadout);
+  loadoutRef.current = loadout;
 
   const [hud, setHud] = useState<BattleHudSnapshot>({
-    hp: MAX_HP,
-    maxHp: MAX_HP,
+    hp: loadout.maxHp,
+    maxHp: loadout.maxHp,
     remaining: stage.totalEnemies,
     killed: 0,
     breached: 0,
     total: stage.totalEnemies,
     bossActive: false,
     bossName: stage.bossName ?? '九天魔尊',
-    bossHp: stage.bossHp ?? 15,
-    bossMaxHp: stage.bossHp ?? 15,
+    bossHp: getStageBossHp(stage.id),
+    bossMaxHp: getStageBossHp(stage.id),
+    furyTimer: 0,
+    furyDuration: FURY_BUFF_DURATION,
+    stonesEarned: 0,
+    expEarned: 0,
+    potions: { ...loadout.potions },
+    selectedHealPotion: loadout.selectedHealPotion,
+    qiWidthLevel: loadout.qiWidthLevel,
+    effectiveAttack: loadout.attack,
   });
 
   const [damageFlashKey, setDamageFlashKey] = useState(0);
@@ -132,12 +123,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
     lockedScreenX: 0,
     lockedScreenY: 0,
     fireKick: 0,
+    heroScreenX: 0,
+    heroScreenY: 0,
+    heroHpOpacity: 0.35,
     angle: 0,
     scale: 1,
   });
 
-  // Draw precision micro Bagua crosshair (~1/10 size of the original 90px compass)
-  const drawBaguaCrosshair = (
+  // Draw floating ink damage numbers + precision 10px micro Bagua crosshair on 2D HUD canvas
+  const drawHudCanvas = (
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
@@ -145,14 +139,79 @@ export const BattleView: React.FC<BattleViewProps> = ({
     isPlaying: boolean,
   ) => {
     ctx.clearRect(0, 0, w, h);
+
+    // 1. Floating damage / heal / fury ink text (0.65s upward float + subtle bounce + fade)
+    const now = performance.now();
+    const list = floatingTextsRef.current;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const ft = list[i];
+      const elapsed = now - ft.bornAt;
+      if (elapsed >= ft.lifeMs) {
+        list.splice(i, 1);
+        continue;
+      }
+      const p = elapsed / ft.lifeMs; // 0..1
+      // Pop-bounce scale peaking early at p ~ 0.16
+      const bounce =
+        p < 0.18
+          ? 0.78 + (p / 0.18) * 0.44
+          : 1.22 - Math.min(0.24, ((p - 0.18) / 0.82) * 0.24);
+      const liftY = -(1 - Math.pow(1 - p, 2.2)) * (ft.kind === 'fury' ? 54 : 44);
+      const alpha = p < 0.62 ? 1 : Math.max(0, 1 - (p - 0.62) / 0.38);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(ft.screenX, ft.screenY + liftY);
+      ctx.scale(bounce, bounce);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      let fontSize = 19;
+      let fill = '#e62419';
+      let stroke = '#160d0a';
+      let lineWidth = 4;
+
+      if (ft.kind === 'crit') {
+        fontSize = 23;
+        fill = '#ff4422';
+        stroke = '#1a0c06';
+        lineWidth = 4.6;
+      } else if (ft.kind === 'heal') {
+        fontSize = 19;
+        fill = '#39d197';
+        stroke = '#0d2219';
+        lineWidth = 4;
+      } else if (ft.kind === 'playerDmg') {
+        fontSize = 18;
+        fill = '#ff382b';
+        stroke = '#140908';
+        lineWidth = 4;
+      } else if (ft.kind === 'fury') {
+        fontSize = 21;
+        fill = '#ffe07a';
+        stroke = '#2b1906';
+        lineWidth = 4.5;
+      }
+
+      ctx.font = `900 ${fontSize}px "Noto Serif TC", "Songti TC", "PMingLiU", serif`;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = fill;
+      ctx.fillText(ft.text, 0, 0);
+      ctx.restore();
+    }
+
     if (!isPlaying) return;
 
+    // 2. Precision 20px Bagua crosshair (enlarged 2x per user request)
     const targetScale = t.locked ? 0.82 : 1.0;
     t.scale += (targetScale - t.scale) * 0.25;
     t.angle += t.locked ? 0.045 : 0.018;
 
     const kickScale = 1 + t.fireKick * 0.22;
-    const sc = t.scale * kickScale;
+    const sc = t.scale * kickScale * 2;
     const primary = t.locked ? '#e03a2b' : '#f2c95c';
     const core = t.locked ? '#ff4433' : '#fffbe6';
 
@@ -160,24 +219,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
     ctx.translate(t.x, t.y);
     ctx.scale(sc, sc);
 
-    // Subtle tiny fire discharge pulse
     if (t.fireKick > 0.12) {
       const pr = 5 + (1 - t.fireKick) * 4;
-      ctx.strokeStyle = `rgba(78, 226, 236, ${t.fireKick * 0.7})`;
+      ctx.strokeStyle = `rgba(242, 201, 92, ${t.fireKick * 0.65})`;
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.arc(0, 0, pr, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Dark ink contrast backing ring so the micro crosshair stays legible on bright rice paper
     ctx.strokeStyle = 'rgba(20, 16, 12, 0.78)';
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Rotating delicate outer micro-ring with 4 cardinal ticks (total diameter ~10px)
     ctx.save();
     ctx.rotate(t.angle);
     ctx.strokeStyle = primary;
@@ -195,7 +251,6 @@ export const BattleView: React.FC<BattleViewProps> = ({
     }
     ctx.restore();
 
-    // Crisp razor center dot
     ctx.fillStyle = core;
     ctx.beginPath();
     ctx.arc(0, 0, 1.15, 0, Math.PI * 2);
@@ -213,19 +268,29 @@ export const BattleView: React.FC<BattleViewProps> = ({
     const hudCanvas = hudCanvasRef.current;
     if (!mount || !hudCanvas) return;
 
+    const snapLoadout = loadoutRef.current;
+    floatingTextsRef.current = [];
     setContextLost(false);
     setBossBannerName(null);
     setHud({
-      hp: MAX_HP,
-      maxHp: MAX_HP,
+      hp: snapLoadout.maxHp,
+      maxHp: snapLoadout.maxHp,
       remaining: stage.totalEnemies,
       killed: 0,
       breached: 0,
       total: stage.totalEnemies,
       bossActive: false,
       bossName: stage.bossName ?? '九天魔尊',
-      bossHp: stage.bossHp ?? 15,
-      bossMaxHp: stage.bossHp ?? 15,
+      bossHp: getStageBossHp(stage.id),
+      bossMaxHp: getStageBossHp(stage.id),
+      furyTimer: 0,
+      furyDuration: FURY_BUFF_DURATION,
+      stonesEarned: 0,
+      expEarned: 0,
+      potions: { ...snapLoadout.potions },
+      selectedHealPotion: snapLoadout.selectedHealPotion,
+      qiWidthLevel: snapLoadout.qiWidthLevel,
+      effectiveAttack: snapLoadout.attack,
     });
 
     const syncHudCanvasSize = () => {
@@ -242,15 +307,26 @@ export const BattleView: React.FC<BattleViewProps> = ({
     crosshairRef.current.x = mount.clientWidth * 0.5;
     crosshairRef.current.y = mount.clientHeight * 0.42;
 
-    const engine = new BattleEngine(mount, stage, {
+    const engine = new BattleEngine(mount, stage, snapLoadout, {
       onHudUpdate: (snap) => setHud(snap),
       onPlayerDamage: () => setDamageFlashKey((k) => k + 1),
       onBossAppear: (name) => {
         setBossBannerName(name);
         window.setTimeout(() => setBossBannerName(null), 2700);
       },
-      onStageClear: (killed, total) => callbacksRef.current.onStageClear(killed, total),
+      onStageClear: (result) => callbacksRef.current.onStageClear(result),
       onGameOver: (killed, total) => callbacksRef.current.onGameOver(killed, total),
+      onExpGain: (amount) => callbacksRef.current.onExpGain(amount),
+      onPotionConsumed: (pid) => callbacksRef.current.onPotionConsumed(pid),
+      onFloatingText: (ev) => {
+        const list = floatingTextsRef.current;
+        if (list.length >= 48) list.shift();
+        list.push({
+          ...ev,
+          bornAt: performance.now(),
+          lifeMs: ev.kind === 'fury' ? 950 : FLOAT_LIFE_MS,
+        });
+      },
       onContextLost: () => setContextLost(true),
       onCrosshairFrame: (tel) => {
         const cr = crosshairRef.current;
@@ -260,11 +336,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
         cr.lockedScreenX = tel.lockedScreenX;
         cr.lockedScreenY = tel.lockedScreenY;
         cr.fireKick = tel.fireKick;
+        cr.heroScreenX = tel.heroScreenX;
+        cr.heroScreenY = tel.heroScreenY;
+        cr.heroHpOpacity = tel.heroHpOpacity;
+
+        // Directly position overhead hero HP bar (zero React re-renders per frame)
+        const barEl = heroHpBarRef.current;
+        if (barEl) {
+          const visible = gameStateRef.current === 'BATTLE_SCREEN';
+          barEl.style.transform = `translate3d(${tel.heroScreenX.toFixed(1)}px, ${(tel.heroScreenY - 8).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          barEl.style.opacity = visible ? String(tel.heroHpOpacity) : '0';
+        }
 
         if (hudCtx) {
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
           hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawBaguaCrosshair(
+          drawHudCanvas(
             hudCtx,
             mount.clientWidth,
             mount.clientHeight,
@@ -287,7 +374,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const darkSky = stage.isDarkSky;
   const textShadowClass = darkSky ? 'hud-text-dark-shadow' : 'hud-text-light-shadow';
   const primaryHudColor = darkSky ? 'text-[#f6ead0]' : 'text-[#1E1B18]';
-  const bossPct = Math.max(0, Math.min(100, (hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100));
+  const bossPct = Math.max(
+    0,
+    Math.min(100, (hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100),
+  );
+  const heroHpPct = Math.max(
+    0,
+    Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100),
+  );
+  const furyPct = Math.max(
+    0,
+    Math.min(100, (hud.furyTimer / Math.max(1, hud.furyDuration)) * 100),
+  );
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!isPlaying || e.touches.length === 0) return;
@@ -307,6 +405,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
     );
   };
 
+  const triggerHeal = (id: HealPotionId, e: React.MouseEvent | React.TouchEvent) => {
+    e.stopPropagation();
+    engineRef.current?.useHealPotion(id);
+  };
+  const triggerFury = (e: React.MouseEvent | React.TouchEvent) => {
+    e.stopPropagation();
+    engineRef.current?.useFuryPotion();
+  };
+
   return (
     <div
       className={`relative w-full h-full overflow-hidden bg-[#d5bc8f] ${
@@ -322,12 +429,30 @@ export const BattleView: React.FC<BattleViewProps> = ({
         className="w-full h-full"
       />
 
-      {/* 2D HUD Canvas for Rotating Golden Bagua Crosshair */}
+      {/* 2D HUD Canvas for Floating Damage Numbers + Precision 10px Micro Bagua Crosshair */}
       <canvas
         id="hud-canvas"
         ref={hudCanvasRef}
         className="pointer-events-none fixed inset-0 w-full h-full z-20"
       />
+
+      {/* HERO OVERHEAD NUMERIC HP BAR (replaces top-left 3 green orbs; 35% idle full -> 100% for 3s on hit/heal) */}
+      <div
+        ref={heroHpBarRef}
+        className="pointer-events-none fixed top-0 left-0 z-20 flex flex-col items-center transition-opacity duration-200 will-change-transform"
+        style={{ opacity: 0 }}
+        aria-label={`主角氣血 ${hud.hp} / ${hud.maxHp}`}
+      >
+        <span className="text-[11px] font-bold tracking-[0.06em] tabular-nums text-[#fdf4df] hud-text-dark-shadow leading-none mb-1 whitespace-nowrap">
+          {hud.hp} / {hud.maxHp}
+        </span>
+        <div className="w-[98px] h-[9px] bg-[#050505] border border-[#d8b86a] p-[1px] shadow-[0_2px_6px_rgba(0,0,0,0.65)]">
+          <div
+            className="h-full bg-[#d6241c] transition-[width] duration-150"
+            style={{ width: `${heroHpPct}%` }}
+          />
+        </div>
+      </div>
 
       {/* Damage Vermilion Edge Vignette Flash */}
       {damageFlashKey > 0 && (
@@ -341,22 +466,27 @@ export const BattleView: React.FC<BattleViewProps> = ({
         />
       )}
 
-      {/* TOP HUD LAYER (Zero backdrop-filter over WebGL; authentic painted scroll look!) */}
+      {/* TOP HUD LAYER (Zero backdrop-filter over WebGL; top-left green jade orbs removed!) */}
       <div className="pointer-events-none fixed top-0 left-0 right-0 z-30 px-4 sm:px-7 pt-3.5 sm:pt-5 flex items-start justify-between gap-4">
-        {/* Top-Left: 3 Emerald Protective Qi Jade Orbs */}
-        <div className="flex flex-col items-start gap-1">
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {Array.from({ length: MAX_HP }).map((_, i) => (
-              <JadeQiOrb key={i} active={i < hud.hp} index={i} />
-            ))}
+        {/* Top-Left: Quiet Cultivation & Harvest Summary */}
+        <div className="flex flex-col items-start gap-0.5 min-w-[96px]">
+          <div
+            className={`font-serif-tc font-bold text-sm sm:text-base tracking-[0.14em] tabular-nums whitespace-nowrap ${primaryHudColor} ${textShadowClass}`}
+          >
+            修為 Lv.{playerLevel}
           </div>
-          <span
-            className={`text-[11px] font-semibold tracking-[0.2em] pl-0.5 ${
-              darkSky ? 'text-[#cde7dc]/90' : 'text-[#2b241d]/85'
+          <div
+            className={`text-[11.5px] font-semibold tracking-[0.12em] tabular-nums whitespace-nowrap ${
+              darkSky ? 'text-[#f2d68a]' : 'text-[#5b3d0d]'
             } ${textShadowClass}`}
           >
-            護體真氣 {hud.hp}/{hud.maxHp}
-          </span>
+            靈石 +{hud.stonesEarned}　·　經驗 +{hud.expEarned}
+          </div>
+          {hud.furyTimer > 0 && (
+            <div className="mt-1 px-2 py-0.5 bg-[#2a170c]/92 border border-[#ffe07a] text-[11px] font-bold tracking-[0.12em] text-[#ffe07a] tabular-nums whitespace-nowrap">
+              狂靈暴氣 {hud.furyTimer.toFixed(1)}s（攻 {hud.effectiveAttack}）
+            </div>
+          )}
         </div>
 
         {/* Top-Center: Calligraphic Remaining Demons Counter with Brush Underline + Boss HP */}
@@ -433,7 +563,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
               className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/88 text-[#f2e2be] border border-[#e8bc52]/45 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
               aria-label={isMuted ? '開啟音效' : '靜音'}
             >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {isMuted ? (
+                <VolumeX className="w-3.5 h-3.5" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" />
+              )}
               <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
             </button>
             <button
@@ -446,6 +580,23 @@ export const BattleView: React.FC<BattleViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Mid-Battle Level-Up Breakthrough Banner */}
+      {levelUpNotice && isPlaying && (
+        <div
+          key={levelUpNotice.key}
+          className="pointer-events-none fixed top-24 left-1/2 -translate-x-1/2 z-30 animate-boss-banner"
+        >
+          <div className="px-6 py-1.5 bg-[#1e150c]/94 border-y-2 border-[#f4c856] text-center shadow-xl whitespace-nowrap">
+            <span className="font-brush text-2xl tracking-[0.18em] text-[#ffe07a]">
+              修為突破・Lv.{levelUpNotice.level}
+            </span>
+            <span className="ml-3 text-xs font-bold tracking-[0.14em] text-[#f6e6c2] tabular-nums">
+              潛能點 +{levelUpNotice.levelsGained * 3}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Dramatic Boss Entrance Banner (Stage 9) */}
       {bossBannerName && isPlaying && (
@@ -461,11 +612,100 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
+      {/* Bottom-Left Battle Potion Quick-Slots (Q/1 heal, E/2 fury; clickable/tappable) */}
+      {isPlaying && (
+        <div className="fixed bottom-24 md:bottom-4 left-3 md:left-5 z-30 flex items-end gap-1.5 sm:gap-2 pointer-events-auto cursor-auto">
+          {/* 小還丹 */}
+          <button
+            type="button"
+            onClick={(e) => triggerHeal('small_heal', e)}
+            onTouchStart={(e) => triggerHeal('small_heal', e)}
+            disabled={hud.potions.small_heal <= 0 || hud.hp >= hud.maxHp}
+            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-45 ${
+              hud.selectedHealPotion === 'small_heal'
+                ? 'border-[#39c08b]'
+                : 'border-[#e8bc52]/40 hover:border-[#39c08b]'
+            }`}
+            title="小還丹：回復 50% 最大氣血（Q / 1）"
+          >
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+              <span className="font-bold text-[#7ce6ba]">
+                {hud.selectedHealPotion === 'small_heal' ? 'Q/1' : '點擊'}
+              </span>
+              <span className="tabular-nums font-bold text-[#f6e8c8]">
+                ×{hud.potions.small_heal}
+              </span>
+            </div>
+            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.08em] mt-0.5 whitespace-nowrap">
+              小還丹
+            </div>
+          </button>
+
+          {/* 九轉大還丹 */}
+          <button
+            type="button"
+            onClick={(e) => triggerHeal('great_heal', e)}
+            onTouchStart={(e) => triggerHeal('great_heal', e)}
+            disabled={hud.potions.great_heal <= 0 || hud.hp >= hud.maxHp}
+            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-45 ${
+              hud.selectedHealPotion === 'great_heal'
+                ? 'border-[#f4c856]'
+                : 'border-[#e8bc52]/40 hover:border-[#f4c856]'
+            }`}
+            title="九轉大還丹：回復 100% 最大氣血（Q / 1）"
+          >
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+              <span className="font-bold text-[#f4c856]">
+                {hud.selectedHealPotion === 'great_heal' ? 'Q/1' : '點擊'}
+              </span>
+              <span className="tabular-nums font-bold text-[#f6e8c8]">
+                ×{hud.potions.great_heal}
+              </span>
+            </div>
+            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+              大還丹
+            </div>
+          </button>
+
+          {/* 狂靈暴氣散 */}
+          <button
+            type="button"
+            onClick={triggerFury}
+            onTouchStart={triggerFury}
+            disabled={hud.potions.fury_powder <= 0}
+            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[82px] cursor-pointer disabled:opacity-45 overflow-hidden ${
+              hud.furyTimer > 0
+                ? 'border-[#ffe07a]'
+                : 'border-[#e8bc52]/40 hover:border-[#ff7357]'
+            }`}
+            title="狂靈暴氣散：10 秒內靈力翻倍且劍氣暫達 Lv.5 最大寬度（E / 2）"
+          >
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+              <span className="font-bold text-[#ff8b73]">E/2</span>
+              <span className="tabular-nums font-bold text-[#f6e8c8]">
+                {hud.furyTimer > 0
+                  ? `${hud.furyTimer.toFixed(1)}s`
+                  : `×${hud.potions.fury_powder}`}
+              </span>
+            </div>
+            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+              暴氣散
+            </div>
+            {hud.furyTimer > 0 && (
+              <div
+                className="absolute bottom-0 left-0 h-[2.5px] bg-[#ffe07a]"
+                style={{ width: `${furyPct}%` }}
+              />
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Subtle Bottom Helper Text (Desktop) & Touch Strafe Controls (Mobile) */}
       {isPlaying && (
         <>
-          <div className="pointer-events-none hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[#1b1612]/72 border border-[#e8bc52]/25 text-[11.5px] tracking-[0.16em] text-[#e9d9b4] whitespace-nowrap">
-            A / D 或 ← / → 橫移閃避妖彈　·　滑鼠精準瞄準　·　左鍵（或空白鍵）連發劍氣
+          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[#1b1612]/74 border border-[#e8bc52]/25 text-[11px] tracking-[0.14em] text-[#e9d9b4] whitespace-nowrap">
+            A / D 橫移閃避　·　滑鼠瞄準　·　左鍵 / 空白鍵連發　·　Q/1 回血丹　·　E/2 暴氣散
           </div>
 
           <div className="md:hidden fixed bottom-5 left-4 right-4 z-30 flex items-center justify-between pointer-events-none">
@@ -542,11 +782,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* STAGE_CLEAR OVERLAY — Dramatic Vermilion Square Seal 「斬妖成功」 */}
+      {/* STAGE_CLEAR OVERLAY — LOCKED 2×2 Vermilion Square Seal 「斬妖成功」 + Spirit Stone & EXP Reward */}
       {gameState === 'STAGE_CLEAR' && (
-        <div className="fixed inset-0 z-40 bg-[#16110c]/42 flex flex-col items-center justify-center pointer-events-none">
+        <div className="fixed inset-0 z-40 bg-[#16110c]/36 flex flex-col items-center justify-center pointer-events-none px-4">
           <div className="animate-seal-slam relative w-52 h-52 sm:w-60 sm:h-60 bg-[#A83226]/95 border-[6px] border-[#f4dfba]/25 shadow-[0_18px_60px_rgba(68,12,8,0.72)] p-3 flex items-center justify-center">
-            {/* Traditional double-line carved square seal border */}
             <div className="w-full h-full border-[4px] border-[#f7e7c8] grid grid-cols-2 grid-rows-2 items-center justify-items-center p-2">
               <span className="font-brush text-[68px] sm:text-[78px] leading-none text-[#fbf0d9] select-none">
                 斬
@@ -562,15 +801,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
               </span>
             </div>
           </div>
-          <div className="mt-6 px-6 py-2 bg-[#1a140f]/92 border border-[#e8bc52]/65 text-[#f6e5c0] text-sm tracking-[0.24em] tabular-nums">
-            第 {stage.id} 層・{stage.name} 已平　|　斬殺 {hud.killed} / {hud.total}　|　即將登臨上一層
+          <div className="mt-6 px-6 py-2.5 bg-[#1a140f]/94 border border-[#e8bc52]/70 text-[#f6e5c0] text-sm tracking-[0.18em] tabular-nums text-center">
+            <div className="font-bold text-[#ffd966]">
+              獲得靈石 +{hud.stonesEarned}　｜　經驗 +{hud.expEarned}
+            </div>
+            <div className="text-xs text-[#e0cca3] mt-1 tracking-[0.2em]">
+              第 {stage.id} 層・{stage.name} 已平　|　斬殺 {hud.killed} / {hud.total}　|　
+              {stage.id < 9 ? '即將進入洞府整備' : '功德圓滿'}
+            </div>
           </div>
         </div>
       )}
 
       {/* GAME_OVER OVERLAY — 「真氣耗盡」 */}
       {gameState === 'GAME_OVER' && (
-        <div className="fixed inset-0 z-40 bg-[#120e0b]/72 flex items-center justify-center p-6 cursor-auto">
+        <div className="fixed inset-0 z-40 bg-[#120e0b]/74 flex items-center justify-center p-6 cursor-auto">
           <div className="animate-scroll-unfurl parchment-panel max-w-md w-full px-8 py-9 text-center">
             <div className="text-xs tracking-[0.28em] text-[#A83226] font-bold">
               第 {stage.id} 層 · {stage.realm} · {stage.name}
@@ -580,20 +825,27 @@ export const BattleView: React.FC<BattleViewProps> = ({
             </h2>
             <div className="w-24 h-[2px] bg-[#1E1B18]/45 mx-auto my-3" />
             <p className="text-sm text-[#4A443D] leading-relaxed tabular-nums">
-              此役斬除妖魔 {hud.killed} / {hud.total} 名。調息凝神，再御仙劍斬妖除魔。
+              此役斬除妖魔 {hud.killed} / {hud.total} 名（已獲經驗 +{hud.expEarned}）。可前往洞府強化修為裝備，或調息再戰。
             </p>
-            <div className="mt-7 flex flex-wrap items-center justify-center gap-3.5">
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={onRetryStage}
-                className="vermilion-brush-btn px-8 py-3 font-brush text-2xl tracking-[0.18em] cursor-pointer whitespace-nowrap"
+                className="vermilion-brush-btn px-7 py-2.5 font-brush text-2xl tracking-[0.18em] cursor-pointer whitespace-nowrap"
               >
                 再戰此關
               </button>
               <button
                 type="button"
+                onClick={onOpenHub}
+                className="ink-brush-btn px-5 py-2.5 text-sm font-semibold tracking-[0.16em] cursor-pointer whitespace-nowrap"
+              >
+                洞府整備
+              </button>
+              <button
+                type="button"
                 onClick={onReturnMap}
-                className="ink-brush-btn px-6 py-3 text-sm font-semibold tracking-[0.16em] cursor-pointer whitespace-nowrap"
+                className="px-4 py-2.5 text-sm font-semibold text-[#3a3126] border border-[#4A443D]/45 hover:border-[#1E1B18] transition-colors cursor-pointer whitespace-nowrap"
               >
                 返回九天圖
               </button>
@@ -621,7 +873,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
             <p className="text-[15px] text-[#3a3126] leading-relaxed">
               九天魔尊伏誅，妖氛盡散。劍修沿寶塔中軸踏破人、靈、仙三界九重樓閣，證道無色界巔！
             </p>
-            <div className="mt-5 pt-4 border-t border-[#4A443D]/25 flex items-center justify-center gap-8 text-sm text-[#2b231a] tabular-nums">
+            <div className="mt-5 pt-4 border-t border-[#4A443D]/25 flex items-center justify-center gap-6 sm:gap-8 text-sm text-[#2b231a] tabular-nums">
+              <div>
+                <div className="text-xs text-[#6a5a44]">修為等級</div>
+                <div className="font-bold text-lg mt-0.5">Lv.{playerLevel}</div>
+              </div>
+              <div className="h-8 w-px bg-[#4A443D]/25" />
               <div>
                 <div className="text-xs text-[#6a5a44]">通關層數</div>
                 <div className="font-bold text-lg mt-0.5">9 / 9 層</div>
@@ -632,7 +889,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 <div className="font-bold text-lg mt-0.5">{totalSlainAllStages} 名</div>
               </div>
             </div>
-            <div className="mt-7 flex flex-wrap items-center justify-center gap-3.5">
+            <p className="mt-4 text-xs text-[#6b5638]">
+              「重頭再戰」將僅重置關卡至第 1 層，完整保留等級、屬性、靈石、裝備與丹藥。
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3.5">
               <button
                 type="button"
                 onClick={onRestartAll}

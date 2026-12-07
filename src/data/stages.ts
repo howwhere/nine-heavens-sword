@@ -20,6 +20,7 @@ export const CUSTOM_MAP_URL: string =
 
 export type GameState =
   | 'MAP_SCREEN'
+  | 'CHARACTER_HUB'
   | 'BATTLE_SCREEN'
   | 'STAGE_CLEAR'
   | 'GAME_OVER'

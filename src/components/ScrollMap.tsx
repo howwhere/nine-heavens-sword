@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Download, Volume2, VolumeX } from 'lucide-react';
+import { Backpack, Download, KeyRound, Volume2, VolumeX } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
   IS_OFFLINE_BUILD,
@@ -9,6 +9,12 @@ import {
   CHINESE_NUMERALS,
   type StageConfig,
 } from '../data/stages';
+import {
+  getStageBossAttack,
+  getStageBossHp,
+  getStageEnemyAttack,
+  getStageEnemyHp,
+} from '../data/rpg';
 import {
   AXIS_X,
   SCROLL_H,
@@ -24,12 +30,17 @@ interface ScrollMapProps {
   clearedStages: Set<number>;
   selectedStage: number; // 1..9
   ascendFromStage: number | null; // if non-null, animate straight up from N-1 -> N
+  playerLevel: number;
+  spiritStones: number;
+  statPoints: number;
   onAscendComplete: () => void;
   onSelectStage: (stageId: number) => void;
   onEnterStage: (stageId: number) => void;
+  onOpenHub: () => void;
+  onOpenTransfer: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
-  onResetProgress: () => void;
+  onHardReset: () => void;
 }
 
 type MapArtMode = 'antique' | 'procedural';
@@ -42,12 +53,17 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   clearedStages,
   selectedStage,
   ascendFromStage,
+  playerLevel,
+  spiritStones,
+  statPoints,
   onAscendComplete,
   onSelectStage,
   onEnterStage,
+  onOpenHub,
+  onOpenTransfer,
   isMuted,
   onToggleMute,
-  onResetProgress,
+  onHardReset,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -61,6 +77,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   const [hoveredStage, setHoveredStage] = useState<number | null>(null);
   const [isAscending, setIsAscending] = useState(Boolean(ascendFromStage));
   const [ctaReady, setCtaReady] = useState(!ascendFromStage);
+  const [confirmHardReset, setConfirmHardReset] = useState(false);
   const [downloadState, setDownloadState] = useState<
     'idle' | 'downloading' | 'done' | 'error'
   >('idle');
@@ -405,25 +422,56 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             </div>
           </div>
 
-          <div className="mt-7 pt-5 border-t border-[#e8bc52]/20 space-y-2 text-[13px] text-[#d6c29c]/85 leading-relaxed">
-            <p className="tabular-nums text-[#e8bc52]">
+          <div className="mt-6 pt-4 border-t border-[#e8bc52]/20 space-y-2 text-[13px] text-[#d6c29c]/85 leading-relaxed">
+            <div className="flex items-center justify-between tabular-nums text-[#f2dfb8] font-semibold">
+              <span>修為 Lv.{playerLevel}</span>
+              <span className="text-[#ffd966]">靈石 {spiritStones}</span>
+            </div>
+            <p className="tabular-nums text-[#cbb68e] text-[12.5px]">
               已破關數：{clearedStages.size} / 9 層
             </p>
-            <p className="text-[#c5b18c]/80">
-              沿寶塔中軸垂直攀升，歷人界、靈界、仙界九重樓閣，斬除各層十名妖魔。
-            </p>
+            <div className="pt-2 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={isAscending}
+                onClick={onOpenHub}
+                className="w-full ink-brush-btn px-3.5 py-2 text-[13px] font-bold tracking-[0.16em] flex items-center justify-between disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2">
+                  <Backpack className="w-4 h-4 text-[#e8bc52]" />
+                  <span>洞府整備</span>
+                </span>
+                {statPoints > 0 ? (
+                  <span className="px-1.5 py-0.5 text-[11px] leading-none bg-[#A83226] text-[#fbf0d8] tabular-nums">
+                    +{statPoints}
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-[#c8b288]">屬性・裝備・仙坊</span>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={isAscending}
+                onClick={onOpenTransfer}
+                className="w-full px-3 py-1.5 text-[12px] tracking-[0.14em] text-[#e6d5b2] bg-[#14100d]/85 border border-[#e8bc52]/35 hover:border-[#e8bc52]/80 disabled:opacity-45 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
+                <span>引魂玉簡（跨裝置存檔）</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Minimal quiet controls legend & utility controls */}
-        <div className="pointer-events-auto space-y-4">
-          <div className="pt-4 border-t border-[#e8bc52]/18 space-y-1.5 text-[12px] text-[#bfa982]/80">
+        <div className="pointer-events-auto space-y-3.5">
+          <div className="pt-4 border-t border-[#e8bc52]/18 space-y-1 text-[12px] text-[#bfa982]/80">
             <div className="text-[#e2cfab] font-semibold tracking-wider mb-1">
               御劍操控
             </div>
             <div>A / D 或 ← / →　橫移閃避</div>
             <div>滑鼠游標　八卦準星瞄準</div>
-            <div>按住左鍵　連發青金劍氣</div>
+            <div>按住左鍵　連發劍氣</div>
+            <div>Q / 1 回血丹　·　E / 2 暴氣散</div>
           </div>
 
           <div className="flex items-center gap-3 pt-1">
@@ -500,23 +548,47 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
       </aside>
 
       {/* MOBILE / COMPACT TOP BAR (hidden on xl where left colophon shows) */}
-      <header className="xl:hidden fixed top-0 left-0 right-0 z-30 flex items-center justify-between px-4 py-2.5 bg-[#191410]/94 border-b border-[#e8bc52]/25">
-        <div className="flex items-center gap-2.5">
-          <span className="font-brush text-2xl tracking-[0.12em] text-[#f4e5c3] whitespace-nowrap">
+      <header className="xl:hidden fixed top-0 left-0 right-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-[#191410]/94 border-b border-[#e8bc52]/25">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-brush text-xl sm:text-2xl tracking-[0.1em] text-[#f4e5c3] whitespace-nowrap">
             三界御劍行
           </span>
-          <span className="text-xs text-[#cbb58a] tabular-nums whitespace-nowrap">
-            {clearedStages.size}/9 層
+          <span className="text-[11px] text-[#f4c856] tabular-nums whitespace-nowrap">
+            Lv.{playerLevel} · {spiritStones}石
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={isAscending}
+            onClick={onOpenHub}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#2a2016] border border-[#e8bc52]/70 hover:border-[#ffd966] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+          >
+            <Backpack className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span>洞府</span>
+            {statPoints > 0 && (
+              <span className="px-1 text-[10px] leading-tight bg-[#A83226] text-[#fbf0d8] tabular-nums">
+                +{statPoints}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={isAscending}
+            onClick={onOpenTransfer}
+            className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
+            title="引魂玉簡（跨裝置存檔）"
+            aria-label="引魂玉簡（跨裝置存檔）"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
+          </button>
           {hasCustomImage && (
             <button
               type="button"
               onClick={() =>
                 setArtMode((m) => (m === 'antique' ? 'procedural' : 'antique'))
               }
-              className="px-2.5 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 whitespace-nowrap cursor-pointer"
+              className="hidden sm:inline-block px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 whitespace-nowrap cursor-pointer"
             >
               {artMode === 'antique' ? '手繪卷' : '古卷圖'}
             </button>
@@ -526,7 +598,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
               type="button"
               onClick={handleDownloadOffline}
               disabled={downloadState === 'downloading'}
-              className="flex items-center gap-1 px-2 py-1 text-xs text-[#f1dfb9] border border-[#e8bc52]/40 hover:border-[#e8bc52]/80 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              className="hidden sm:flex items-center gap-1 px-2 py-1 text-xs text-[#f1dfb9] border border-[#e8bc52]/40 hover:border-[#e8bc52]/80 disabled:opacity-60 whitespace-nowrap cursor-pointer"
               title="下載 Windows 離線單檔 HTML"
             >
               <Download className="w-3.5 h-3.5 text-[#e8bc52]" />
@@ -649,6 +721,20 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
                 共 {focusStage.totalEnemies} 名
               </span>
             </div>
+            <div className="flex justify-between gap-3">
+              <span className="text-[#9e8b6a] shrink-0">妖魔氣血 / 攻</span>
+              <span className="text-[#f0c8be] tabular-nums text-right">
+                {getStageEnemyHp(focusStage.id)} / {getStageEnemyAttack(focusStage.id)}
+              </span>
+            </div>
+            {focusStage.hasBoss && (
+              <div className="flex justify-between gap-3">
+                <span className="text-[#e06a5c] shrink-0 font-semibold">魔王氣血 / 攻</span>
+                <span className="text-[#ff8f75] font-semibold tabular-nums text-right">
+                  {getStageBossHp(focusStage.id)} / {getStageBossAttack(focusStage.id)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -699,18 +785,17 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
           })}
         </nav>
 
-        {/* Quiet reset progress trigger */}
+        {/* Independent Hard Reset Trigger (opens inline two-step confirmation modal) */}
         <div className="pointer-events-auto flex items-center justify-between text-[12px] text-[#9b8969] pt-3 border-t border-[#e8bc52]/18">
           <span>滾輪可縱覽全卷</span>
-          {clearedStages.size > 0 && (
-            <button
-              type="button"
-              onClick={onResetProgress}
-              className="text-[#c9b38b] hover:text-[#f06d5e] underline underline-offset-4 cursor-pointer whitespace-nowrap"
-            >
-              重置進度
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={isAscending}
+            onClick={() => setConfirmHardReset(true)}
+            className="text-[#c9b38b] hover:text-[#f06d5e] underline underline-offset-4 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+          >
+            徹底洗髓
+          </button>
         </div>
       </aside>
 
@@ -742,9 +827,70 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
                 {activeStage.name}
               </span>
             </button>
+            <div className="xl:hidden flex items-center gap-3 text-[11px] text-[#cbb68e]">
+              <button
+                type="button"
+                onClick={() => setConfirmHardReset(true)}
+                className="underline underline-offset-4 hover:text-[#f06d5e] cursor-pointer"
+              >
+                徹底洗髓（清空存檔）
+              </button>
+            </div>
           </div>
         )}
       </div>
+
+      {/* INLINE TWO-STEP HARD RESET CONFIRMATION MODAL (Zero window.confirm) */}
+      {confirmHardReset && (
+        <div
+          className="fixed inset-0 z-50 bg-[#120e0b]/84 flex items-center justify-center p-5 cursor-auto"
+          onClick={() => setConfirmHardReset(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="hard-reset-title"
+        >
+          <div
+            className="animate-scroll-unfurl parchment-panel max-w-md w-full p-7 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-[11px] font-bold tracking-[0.28em] text-[#A83226]">
+              危險操作・二次確認
+            </div>
+            <h2
+              id="hard-reset-title"
+              className="font-brush text-4xl text-[#1E1B18] tracking-[0.16em] mt-1.5"
+            >
+              徹底洗髓
+            </h2>
+            <div className="w-20 h-[2px] bg-[#A83226]/55 mx-auto my-3" />
+            <p className="text-sm text-[#3f362b] leading-relaxed">
+              此操作將<strong className="text-[#A83226]">永久清空全部本機存檔</strong>，包含修為等級（Lv.{playerLevel}）、屬性加點、靈石（{spiritStones}）、已購飛劍與道袍、隨身丹藥及所有關卡進度，且無法復原。
+            </p>
+            <p className="text-xs text-[#6e5d47] mt-2">
+              建議先至「引魂玉簡」複製備份碼後再執行。
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmHardReset(false)}
+                className="ink-brush-btn px-6 py-2.5 text-xs font-semibold tracking-[0.16em] cursor-pointer whitespace-nowrap"
+              >
+                暫且取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmHardReset(false);
+                  onHardReset();
+                }}
+                className="vermilion-brush-btn px-6 py-2.5 text-xs font-bold tracking-[0.14em] cursor-pointer whitespace-nowrap"
+              >
+                確認清空全部存檔
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

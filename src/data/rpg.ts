@@ -1,0 +1,498 @@
+export type WeaponId = 'qingfeng' | 'zidian' | 'lihuo' | 'taiji';
+export type ArmorId = 'buyi' | 'xuantie' | 'jinsi' | 'jiutian';
+export type PotionId = 'small_heal' | 'great_heal' | 'fury_powder';
+export type HealPotionId = 'small_heal' | 'great_heal';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  cost: number;
+  attackBonus: number;
+  qiWidthLevel: 1 | 2 | 3 | 4 | 5;
+  description: string;
+  // 3D socket visual tokens
+  bladeLength: number;
+  bladeColor: number;
+  bladeEmissive: number;
+  bladeEmissiveIntensity: number;
+  guardColor: number;
+  auraColor: number;
+  starTint: number;
+  qiCoreColor: number;
+  qiEdgeColor: number;
+  isTaiji?: boolean;
+  swatchHex: string;
+  accentHex: string;
+}
+
+export interface ArmorDef {
+  id: ArmorId;
+  name: string;
+  cost: number;
+  hpBonus: number;
+  damageReduction: number; // 0..0.45
+  description: string;
+  // 3D socket visual tokens
+  robeTint: number;
+  hasShoulders: boolean;
+  shoulderColor: number;
+  shoulderTrimColor: number;
+  shoulderMetalness: number;
+  backHalo: 'none' | 'gold' | 'taiji';
+  swatchHex: string;
+  accentHex: string;
+}
+
+export interface PotionDef {
+  id: PotionId;
+  name: string;
+  cost: number;
+  hotkeyLabel: string;
+  kind: 'heal' | 'fury';
+  healRatio?: number;
+  buffDuration?: number;
+  description: string;
+  swatchHex: string;
+}
+
+export const BASE_PLAYER_HP = 100;
+export const BASE_PLAYER_ATTACK = 25;
+export const HP_PER_STAT_POINT = 40;
+export const ATTACK_PER_STAT_POINT = 15;
+export const STAT_POINTS_PER_LEVEL = 3;
+export const FURY_BUFF_DURATION = 10; // seconds
+
+export const WEAPONS: WeaponDef[] = [
+  {
+    id: 'qingfeng',
+    name: '青鋒靈劍',
+    cost: 0,
+    attackBonus: 0,
+    qiWidthLevel: 1,
+    description: '入門修道常佩之青鋒直劍，劍氣凝練細長。',
+    bladeLength: 2.05,
+    bladeColor: 0xf2fdff,
+    bladeEmissive: 0x4ee2ec,
+    bladeEmissiveIntensity: 1.05,
+    guardColor: 0xf0c95c,
+    auraColor: 0xf7dc82,
+    starTint: 0xfff0b0,
+    qiCoreColor: 0xfffde8,
+    qiEdgeColor: 0x4ee2ec,
+    swatchHex: '#4ee2ec',
+    accentHex: '#e8bc52',
+  },
+  {
+    id: 'zidian',
+    name: '紫電雷鳴劍',
+    cost: 120,
+    attackBonus: 45,
+    qiWidthLevel: 2,
+    description: '引九霄紫雷鍛鑄，出劍附帶奔雷紫芒，劍鋒加寬。',
+    bladeLength: 2.28,
+    bladeColor: 0xf5ebff,
+    bladeEmissive: 0xa855f7,
+    bladeEmissiveIntensity: 1.25,
+    guardColor: 0xe5c465,
+    auraColor: 0xd8b4fe,
+    starTint: 0xe9d5ff,
+    qiCoreColor: 0xfbf7ff,
+    qiEdgeColor: 0xb76eff,
+    swatchHex: '#a855f7',
+    accentHex: '#e9d5ff',
+  },
+  {
+    id: 'lihuo',
+    name: '離火赤霄劍',
+    cost: 320,
+    attackBonus: 160,
+    qiWidthLevel: 4,
+    description: '採地脈離火精鐵煉成，赤金寬刃可橫掃並排妖邪。',
+    bladeLength: 2.52,
+    bladeColor: 0xfff2dc,
+    bladeEmissive: 0xf4511e,
+    bladeEmissiveIntensity: 1.35,
+    guardColor: 0xf5b841,
+    auraColor: 0xffb74d,
+    starTint: 0xffd180,
+    qiCoreColor: 0xfff9db,
+    qiEdgeColor: 0xff6d2e,
+    swatchHex: '#f4511e',
+    accentHex: '#ffd180',
+  },
+  {
+    id: 'taiji',
+    name: '太極開天劍',
+    cost: 680,
+    attackBonus: 420,
+    qiWidthLevel: 5,
+    description: '陰陽二氣凝於一劍，青金雙色流光，寬芒破盡九重天。',
+    bladeLength: 2.8,
+    bladeColor: 0xffffff,
+    bladeEmissive: 0x4ee2ec,
+    bladeEmissiveIntensity: 1.45,
+    guardColor: 0xffe07a,
+    auraColor: 0xffe07a,
+    starTint: 0xfff6c4,
+    qiCoreColor: 0xfffef2,
+    qiEdgeColor: 0x4ee2ec,
+    isTaiji: true,
+    swatchHex: '#4ee2ec',
+    accentHex: '#ffe07a',
+  },
+];
+
+export const ARMORS: ArmorDef[] = [
+  {
+    id: 'buyi',
+    name: '布衣道袍',
+    cost: 0,
+    hpBonus: 0,
+    damageReduction: 0,
+    description: '素白麻布長袍，輕便飄逸，初入山門所著。',
+    robeTint: 0xffffff,
+    hasShoulders: false,
+    shoulderColor: 0x4a443d,
+    shoulderTrimColor: 0xc9a452,
+    shoulderMetalness: 0.2,
+    backHalo: 'none',
+    swatchHex: '#eae0cc',
+    accentHex: '#4a443d',
+  },
+  {
+    id: 'xuantie',
+    name: '玄鐵鎖子道衣',
+    cost: 100,
+    hpBonus: 120,
+    damageReduction: 0.15,
+    description: '袍內襯玄鐵細環，雙肩配寒鐵護甲，減免 15% 傷害。',
+    robeTint: 0xcbd4dc,
+    hasShoulders: true,
+    shoulderColor: 0x3b434d,
+    shoulderTrimColor: 0xc49f59,
+    shoulderMetalness: 0.78,
+    backHalo: 'none',
+    swatchHex: '#5b6773',
+    accentHex: '#c49f59',
+  },
+  {
+    id: 'jinsi',
+    name: '金絲雲紋仙甲',
+    cost: 280,
+    hpBonus: 350,
+    damageReduction: 0.3,
+    description: '金絲織雲紋、朱金護肩加身，背後浮現金色靈輪，減傷 30%。',
+    robeTint: 0xfceec8,
+    hasShoulders: true,
+    shoulderColor: 0xb9892d,
+    shoulderTrimColor: 0xa83226,
+    shoulderMetalness: 0.86,
+    backHalo: 'gold',
+    swatchHex: '#d4a442',
+    accentHex: '#a83226',
+  },
+  {
+    id: 'jiutian',
+    name: '九天混元聖袍',
+    cost: 620,
+    hpBonus: 800,
+    damageReduction: 0.45,
+    description: '九重仙雲凝絲而成，背負雙重自轉太極光輪，減傷 45%。',
+    robeTint: 0xe6f8fc,
+    hasShoulders: true,
+    shoulderColor: 0xf0c95c,
+    shoulderTrimColor: 0x4ee2ec,
+    shoulderMetalness: 0.92,
+    backHalo: 'taiji',
+    swatchHex: '#4ee2ec',
+    accentHex: '#f4c856',
+  },
+];
+
+export const POTIONS: PotionDef[] = [
+  {
+    id: 'small_heal',
+    name: '小還丹',
+    cost: 35,
+    hotkeyLabel: 'Q / 1',
+    kind: 'heal',
+    healRatio: 0.5,
+    description: '戰鬥中按 Q 或 1，立即回復 50% 最大氣血。',
+    swatchHex: '#39c08b',
+  },
+  {
+    id: 'great_heal',
+    name: '九轉大還丹',
+    cost: 80,
+    hotkeyLabel: 'Q / 1',
+    kind: 'heal',
+    healRatio: 1.0,
+    description: '戰鬥中按 Q 或 1，立即回復 100% 最大氣血。',
+    swatchHex: '#e8bc52',
+  },
+  {
+    id: 'fury_powder',
+    name: '狂靈暴氣散',
+    cost: 60,
+    hotkeyLabel: 'E / 2',
+    kind: 'fury',
+    buffDuration: FURY_BUFF_DURATION,
+    description: '戰鬥中按 E 或 2，10 秒內靈力翻倍且劍氣暫達 Lv.5 最大寬度。',
+    swatchHex: '#e04f3e',
+  },
+];
+
+export function getWeaponDef(id: WeaponId): WeaponDef {
+  return WEAPONS.find((w) => w.id === id) ?? WEAPONS[0];
+}
+
+export function getArmorDef(id: ArmorId): ArmorDef {
+  return ARMORS.find((a) => a.id === id) ?? ARMORS[0];
+}
+
+export function getPotionDef(id: PotionId): PotionDef {
+  return POTIONS.find((p) => p.id === id) ?? POTIONS[0];
+}
+
+/** 升級所需經驗值公式：250 + (level - 1) * 150 */
+export function getExpForNextLevel(level: number): number {
+  const safeLv = Math.max(1, Math.floor(level));
+  return 250 + (safeLv - 1) * 150;
+}
+
+/** 套用獲得經驗值，支援一次連升多級，每級 +3 潛能點 */
+export function applyExpGain(
+  level: number,
+  exp: number,
+  statPoints: number,
+  gained: number,
+): { level: number; exp: number; statPoints: number; levelsGained: number } {
+  let lv = Math.max(1, Math.floor(level));
+  let curExp = Math.max(0, Math.floor(exp + gained));
+  let pts = Math.max(0, Math.floor(statPoints));
+  let levelsGained = 0;
+
+  while (curExp >= getExpForNextLevel(lv)) {
+    curExp -= getExpForNextLevel(lv);
+    lv += 1;
+    pts += STAT_POINTS_PER_LEVEL;
+    levelsGained += 1;
+  }
+
+  return { level: lv, exp: curExp, statPoints: pts, levelsGained };
+}
+
+/** 1.5 倍指數成長：普通妖魔血量 */
+export function getStageEnemyHp(level: number): number {
+  const safeLv = Math.max(1, Math.min(9, Math.floor(level)));
+  return Math.round(100 * Math.pow(1.5, safeLv - 1));
+}
+
+/** 1.5 倍指數成長：普通妖魔攻擊力 */
+export function getStageEnemyAttack(level: number): number {
+  const safeLv = Math.max(1, Math.min(9, Math.floor(level)));
+  return Number((5 * Math.pow(1.5, safeLv - 1)).toFixed(2));
+}
+
+/** 第 9 關守關魔王「九天魔尊」：第 9 關基礎 3 倍血量 (7689) */
+export function getStageBossHp(level: number): number {
+  return getStageEnemyHp(level) * 3;
+}
+
+/** 第 9 關守關魔王「九天魔尊」：第 9 關基礎 1.5 倍攻擊力 (192.2) */
+export function getStageBossAttack(level: number): number {
+  const safeLv = Math.max(1, Math.min(9, Math.floor(level)));
+  return Number((5 * Math.pow(1.5, safeLv - 1) * 1.5).toFixed(1));
+}
+
+/** 計算受擊實際扣血（套用裝甲減傷，最低扣 1 點） */
+export function computeReducedDamage(
+  rawAttack: number,
+  damageReduction: number,
+): number {
+  const dr = Math.max(0, Math.min(0.9, damageReduction));
+  return Math.max(1, Math.round(rawAttack * (1 - dr)));
+}
+
+/** 計算主角衍生屬性 */
+export interface DerivedPlayerStats {
+  maxHp: number;
+  attack: number;
+  damageReduction: number;
+  qiWidthLevel: 1 | 2 | 3 | 4 | 5;
+  weapon: WeaponDef;
+  armor: ArmorDef;
+}
+
+export function computeDerivedStats(params: {
+  hpPoints: number;
+  spiritPoints: number;
+  equippedWeapon: WeaponId;
+  equippedArmor: ArmorId;
+}): DerivedPlayerStats {
+  const weapon = getWeaponDef(params.equippedWeapon);
+  const armor = getArmorDef(params.equippedArmor);
+  const maxHp =
+    BASE_PLAYER_HP + params.hpPoints * HP_PER_STAT_POINT + armor.hpBonus;
+  const attack =
+    BASE_PLAYER_ATTACK +
+    params.spiritPoints * ATTACK_PER_STAT_POINT +
+    weapon.attackBonus;
+
+  // High spirit cultivation can empower weapon's sword qi width up to Lv.5
+  const spiritWidthBonus =
+    params.spiritPoints >= 14 ? 2 : params.spiritPoints >= 6 ? 1 : 0;
+  const rawWidth = Math.min(5, weapon.qiWidthLevel + spiritWidthBonus);
+  const qiWidthLevel = Math.max(1, Math.min(5, rawWidth)) as 1 | 2 | 3 | 4 | 5;
+
+  return {
+    maxHp,
+    attack,
+    damageReduction: armor.damageReduction,
+    qiWidthLevel,
+    weapon,
+    armor,
+  };
+}
+
+/** 5 階長尖菱形劍氣寬度縮放與橫掃碰撞半徑加成 */
+export interface QiWidthSpec {
+  level: 1 | 2 | 3 | 4 | 5;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  extraHitRadius: number;
+  canSweepMultiple: boolean;
+  label: string;
+}
+
+export const QI_WIDTH_SPECS: Record<1 | 2 | 3 | 4 | 5, QiWidthSpec> = {
+  1: {
+    level: 1,
+    scaleX: 1.0,
+    scaleY: 1.0,
+    scaleZ: 1.0,
+    extraHitRadius: 0.14,
+    canSweepMultiple: false,
+    label: 'Lv.1 凝針',
+  },
+  2: {
+    level: 2,
+    scaleX: 1.85,
+    scaleY: 1.12,
+    scaleZ: 1.08,
+    extraHitRadius: 0.36,
+    canSweepMultiple: false,
+    label: 'Lv.2 鋒芒',
+  },
+  3: {
+    level: 3,
+    scaleX: 2.8,
+    scaleY: 1.22,
+    scaleZ: 1.16,
+    extraHitRadius: 0.62,
+    canSweepMultiple: true,
+    label: 'Lv.3 裂空',
+  },
+  4: {
+    level: 4,
+    scaleX: 3.9,
+    scaleY: 1.34,
+    scaleZ: 1.24,
+    extraHitRadius: 0.92,
+    canSweepMultiple: true,
+    label: 'Lv.4 寬刃',
+  },
+  5: {
+    level: 5,
+    scaleX: 5.3,
+    scaleY: 1.46,
+    scaleZ: 1.34,
+    extraHitRadius: 1.28,
+    canSweepMultiple: true,
+    label: 'Lv.5 開天',
+  },
+};
+
+export function rollEnemyExp(isBoss: boolean): number {
+  if (isBoss) return 1000;
+  return 10 + Math.floor(Math.random() * 91); // 10 ~ 100
+}
+
+export function rollEnemyStoneDrop(
+  stageId: number,
+  isBoss: boolean,
+): { particleCount: number; totalStones: number } {
+  const particleCount = isBoss ? 18 : 8 + Math.floor(Math.random() * 11); // 8 ~ 18
+  const stageMul = 1 + (Math.max(1, stageId) - 1) * 0.34;
+  const totalStones = isBoss
+    ? Math.round(160 * stageMul)
+    : Math.max(8, Math.round((9 + Math.random() * 8) * stageMul));
+  return { particleCount, totalStones };
+}
+
+/** 敵人基礎移動速度（原第1關 4.5 降速 2 倍為 2.25）與每關 +10% 成長率 */
+export const BASE_ENEMY_SPEED = 2.25;
+export const ENEMY_SPEED_STAGE_GROWTH = 1.1;
+/** 第 9 關魔王「九天魔尊」基礎移速（原 2.45 降速 2 倍） */
+export const BOSS_BASE_SPEED = 1.23;
+
+/** 同關 5 檔速度倍率：相鄰檔位差 >= 10%，最快與最慢相差正好 50%（1.20 / 0.80 = 1.50），均值 ~1.0 */
+export const ENEMY_SPEED_TIERS = [0.8, 0.89, 0.99, 1.09, 1.2] as const;
+
+export function getStageBaseEnemySpeed(stageId: number): number {
+  const lv = Math.max(1, Math.min(9, Math.floor(stageId)));
+  return Number(
+    (BASE_ENEMY_SPEED * Math.pow(ENEMY_SPEED_STAGE_GROWTH, lv - 1)).toFixed(3),
+  );
+}
+
+export function getStageBossSpeed(): number {
+  return BOSS_BASE_SPEED;
+}
+
+/** 為單關產生打亂後的敵人移速倍率陣列，確保同關不同敵人間具備 10%～50% 明顯速度差異 */
+export function buildStageSpeedMultipliers(count: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(ENEMY_SPEED_TIERS[i % ENEMY_SPEED_TIERS.length]);
+  }
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+const HIGH_FLYER_THEMES = new Set([
+  'ghost_ferry',
+  'penglai_island',
+  'jade_pond',
+  'south_heaven_gate',
+]);
+
+/** 為單關產生飛空敵人布林陣列（每關皆混合地面與飛空妖魔，且前 3 隻必有飛空單位） */
+export function buildStageFlyingFlags(count: number, themeId: string): boolean[] {
+  if (count <= 0) return [];
+  const ratio = HIGH_FLYER_THEMES.has(themeId) ? 0.5 : 0.4;
+  const flyCount = Math.min(count, Math.max(1, Math.round(count * ratio)));
+  const flags: boolean[] = [];
+  for (let i = 0; i < count; i++) {
+    flags.push(i < flyCount);
+  }
+  for (let i = flags.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [flags[i], flags[j]] = [flags[j], flags[i]];
+  }
+  // 確保開局前 3 隻內至少出現 1 隻飛空敵人，體感更豐富
+  const earlyWindow = Math.min(3, count);
+  if (!flags.slice(0, earlyWindow).some(Boolean)) {
+    const flyIdx = flags.findIndex(Boolean);
+    if (flyIdx >= earlyWindow) {
+      const swapIdx = Math.floor(Math.random() * earlyWindow);
+      [flags[swapIdx], flags[flyIdx]] = [flags[flyIdx], flags[swapIdx]];
+    }
+  }
+  return flags;
+}
+

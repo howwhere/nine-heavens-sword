@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import type { StageConfig } from '../data/stages';
+import {
+  QI_WIDTH_SPECS,
+  type ArmorDef,
+  type WeaponDef,
+} from '../data/rpg';
 import type { BattleTextureSet } from './textures';
 import { createHeroSpriteTextures } from './heroSprite';
 
@@ -35,24 +40,56 @@ function addInkOutline(
 export interface SwordsmanRig {
   root: THREE.Group;
   body: THREE.Group;
+  bodyMat: THREE.MeshBasicMaterial;
   robeLeft: THREE.Mesh;
+  robeLeftMat: THREE.MeshBasicMaterial;
   robeRight: THREE.Mesh;
+  robeRightMat: THREE.MeshBasicMaterial;
   robeBack: THREE.Mesh;
   ponytail: THREE.Group;
   rightArm: THREE.Group;
   swordPivot: THREE.Group;
   swordBlade: THREE.Mesh;
+  bladeTip: THREE.Mesh;
+  bladeMat: THREE.MeshStandardMaterial;
+  edgeGlow: THREE.Mesh;
+  edgeGlowMat: THREE.MeshBasicMaterial;
+  taijiRibbon: THREE.Mesh;
+  guardMat: THREE.MeshStandardMaterial;
   swordAura: THREE.Mesh;
+  swordAuraMat: THREE.MeshBasicMaterial;
   hiltStar: THREE.Mesh;
+  hiltStarMat: THREE.MeshBasicMaterial;
+  shoulderLeftSocket: THREE.Group;
+  shoulderRightSocket: THREE.Group;
+  backSocket: THREE.Group;
+  backHaloOuter: THREE.Object3D | null;
+  backHaloInner: THREE.Object3D | null;
   disposeTextures: () => void;
+}
+
+/** Detect software WebGL (SwiftShader, llvmpipe, WARP) from the GPU renderer string. */
+export function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
 }
 
 /**
  * Builds the player's back-facing White-Robed Water-Ink Swordsman (白袍水墨劍修)
- * styled directly after the reference illustration (game___3b4fe6ac.jfif):
- * dynamic wide martial stance, sweeping left ink ponytail, flaring split white coattails,
- * dark wrapped waist sash & forearm bracers, and a gleaming 3D spirit Jian sword gripped
- * in his extended right hand with a golden crossguard starburst.
+ * styled directly after the reference illustration: dynamic wide martial stance,
+ * sweeping left ink ponytail, flaring split white coattails, dark wrapped waist sash
+ * & forearm bracers, and a gleaming 3D spirit Jian sword gripped in his extended right hand,
+ * enhanced with modular equipment Sockets (weapon, shoulder pauldrons, rotating back halo).
  */
 export function createSwordsman(
   shadowTex: THREE.CanvasTexture,
@@ -79,15 +116,13 @@ export function createSwordsman(
   root.add(body);
 
   // Main articulated hand-inked figure plane (3.4 x 3.4 units; boots flush on y ≈ 0.05)
-  const bodyPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 3.4),
-    new THREE.MeshBasicMaterial({
-      map: heroTex.body,
-      transparent: true,
-      alphaTest: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const bodyMat = new THREE.MeshBasicMaterial({
+    map: heroTex.body,
+    transparent: true,
+    alphaTest: 0.14,
+    side: THREE.DoubleSide,
+  });
+  const bodyPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), bodyMat);
   bodyPlane.position.set(0, 1.5, 0);
   body.add(bodyPlane);
 
@@ -111,32 +146,41 @@ export function createSwordsman(
   // Separate animated flaring left white coattail pivoted at waist sash (px 435, 556)
   const tlGeo = new THREE.PlaneGeometry(1.5, 1.5);
   tlGeo.translate(-0.415, -0.635, 0);
-  const robeLeft = new THREE.Mesh(
-    tlGeo,
-    new THREE.MeshBasicMaterial({
-      map: heroTex.tailLeft,
-      transparent: true,
-      alphaTest: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const robeLeftMat = new THREE.MeshBasicMaterial({
+    map: heroTex.tailLeft,
+    transparent: true,
+    alphaTest: 0.14,
+    side: THREE.DoubleSide,
+  });
+  const robeLeft = new THREE.Mesh(tlGeo, robeLeftMat);
   robeLeft.position.set(-0.256, 1.275, 0.025);
   body.add(robeLeft);
 
   // Separate animated flaring right white coattail pivoted at waist sash (px 528, 556)
   const trGeo = new THREE.PlaneGeometry(1.38, 1.38);
   trGeo.translate(0.445, -0.58, 0);
-  const robeRight = new THREE.Mesh(
-    trGeo,
-    new THREE.MeshBasicMaterial({
-      map: heroTex.tailRight,
-      transparent: true,
-      alphaTest: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const robeRightMat = new THREE.MeshBasicMaterial({
+    map: heroTex.tailRight,
+    transparent: true,
+    alphaTest: 0.14,
+    side: THREE.DoubleSide,
+  });
+  const robeRight = new THREE.Mesh(trGeo, robeRightMat);
   robeRight.position.set(0.053, 1.275, 0.025);
   body.add(robeRight);
+
+  // Modular armor sockets attached to body so they lean naturally during strafing
+  const shoulderLeftSocket = new THREE.Group();
+  shoulderLeftSocket.position.set(-0.45, 2.08, 0.04);
+  body.add(shoulderLeftSocket);
+
+  const shoulderRightSocket = new THREE.Group();
+  shoulderRightSocket.position.set(0.25, 2.06, 0.04);
+  body.add(shoulderRightSocket);
+
+  const backSocket = new THREE.Group();
+  backSocket.position.set(-0.08, 2.05, -0.16);
+  body.add(backSocket);
 
   // Subtle dummy nodes kept for rig interface stability
   const robeBack = new THREE.Mesh();
@@ -146,10 +190,10 @@ export function createSwordsman(
   body.add(robeBack, rightArm);
 
   // Gleaming 3D Spirit Jian Sword gripped directly at the extended right hand (px 778, 462)
-  const goldMat = new THREE.MeshStandardMaterial({
+  const guardMat = new THREE.MeshStandardMaterial({
     color: 0xf0c95c,
     emissive: 0x705212,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.38,
     roughness: 0.24,
     metalness: 0.88,
   });
@@ -179,22 +223,39 @@ export function createSwordsman(
   bladeTip.scale.set(1, 0.4, 1);
   swordPivot.add(bladeTip);
 
-  // Cyan luminous edge sheath around blade
+  // Luminous edge sheath around blade
+  const edgeGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x4ee2ec,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
   const edgeGlow = new THREE.Mesh(
     new THREE.BoxGeometry(0.18, 0.018, 2.15),
-    new THREE.MeshBasicMaterial({
-      color: 0x4ee2ec,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }),
+    edgeGlowMat,
   );
   edgeGlow.position.z = 1.15;
   swordPivot.add(edgeGlow);
 
+  // Dual-tone golden aura ribbon exclusively revealed on 太極開天劍
+  const taijiRibbon = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.014, 2.2),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe07a,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  taijiRibbon.position.z = 1.18;
+  taijiRibbon.rotation.z = Math.PI * 0.25;
+  taijiRibbon.visible = false;
+  swordPivot.add(taijiRibbon);
+
   // Ornate golden crossguard & pommel tucked inside fist
-  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.12), goldMat);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.12), guardMat);
   guard.position.z = 0.08;
   swordPivot.add(guard);
 
@@ -206,34 +267,37 @@ export function createSwordsman(
   hilt.position.z = -0.15;
   swordPivot.add(hilt);
 
-  const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.075), goldMat);
+  const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.075), guardMat);
   pommel.position.z = -0.38;
   swordPivot.add(pommel);
 
-  // Delicate golden ring around crossguard
+  // Delicate ring around crossguard
+  const swordAuraMat = new THREE.MeshBasicMaterial({
+    color: 0xf7dc82,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
   const swordAura = new THREE.Mesh(
     new THREE.RingGeometry(0.22, 0.28, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0xf7dc82,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    }),
+    swordAuraMat,
   );
   swordAura.position.z = 0.1;
   swordPivot.add(swordAura);
 
-  // Iconic golden starburst glint right on the sword crossguard (matching game___3b4fe6ac.jfif!)
+  // Iconic starburst glint right on the sword crossguard
+  const hiltStarMat = new THREE.MeshBasicMaterial({
+    map: heroTex.starburst,
+    color: 0xfff0b0,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    opacity: 0.72,
+  });
   const hiltStar = new THREE.Mesh(
     new THREE.PlaneGeometry(1.15, 1.15),
-    new THREE.MeshBasicMaterial({
-      map: heroTex.starburst,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      opacity: 0.72,
-    }),
+    hiltStarMat,
   );
   hiltStar.position.set(0.92, 1.58, 0.06);
   root.add(hiltStar);
@@ -241,32 +305,275 @@ export function createSwordsman(
   return {
     root,
     body,
+    bodyMat,
     robeLeft,
+    robeLeftMat,
     robeRight,
+    robeRightMat,
     robeBack,
     ponytail,
     rightArm,
     swordPivot,
     swordBlade,
+    bladeTip,
+    bladeMat,
+    edgeGlow,
+    edgeGlowMat,
+    taijiRibbon,
+    guardMat,
     swordAura,
+    swordAuraMat,
     hiltStar,
+    hiltStarMat,
+    shoulderLeftSocket,
+    shoulderRightSocket,
+    backSocket,
+    backHaloOuter: null,
+    backHaloInner: null,
     disposeTextures: () => heroTex.dispose(),
   };
 }
 
-interface SharedSwordNeedleAssets {
+function clearAndDisposeSocket(socket: THREE.Group): void {
+  const toRemove = [...socket.children];
+  for (const child of toRemove) {
+    socket.remove(child);
+    child.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry && !mesh.geometry.userData?.shared) {
+          mesh.geometry.dispose();
+        }
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach((m) => {
+            if (!m.userData?.shared) m.dispose();
+          });
+        } else if (mesh.material && !mesh.material.userData?.shared) {
+          mesh.material.dispose();
+        }
+      }
+    });
+  }
+}
+
+function buildPauldron(
+  side: -1 | 1,
+  armor: ArmorDef,
+): THREE.Group {
+  const g = new THREE.Group();
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: armor.shoulderColor,
+    roughness: 0.28,
+    metalness: armor.shoulderMetalness,
+    emissive: armor.backHalo === 'taiji' ? 0x3b2c0a : 0x000000,
+    emissiveIntensity: armor.backHalo === 'taiji' ? 0.35 : 0,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: armor.shoulderTrimColor,
+    roughness: 0.22,
+    metalness: 0.85,
+    emissive: armor.backHalo === 'taiji' ? 0x165e68 : 0x261408,
+    emissiveIntensity: armor.backHalo === 'taiji' ? 0.55 : 0.2,
+  });
+
+  // Layered curved eastern shoulder cap
+  const mainPlate = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    plateMat,
+  );
+  mainPlate.scale.set(1.22, 0.72, 0.92);
+  mainPlate.rotation.z = -side * 0.42;
+  addInkOutline(mainPlate, 1.07);
+  g.add(mainPlate);
+
+  // Lower overlapping lamellar lames
+  const lowerPlate = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10, 1, false),
+    plateMat,
+  );
+  lowerPlate.scale.set(1.08, 1, 0.65);
+  lowerPlate.position.set(side * 0.1, -0.09, 0);
+  lowerPlate.rotation.z = -side * 0.5;
+  addInkOutline(lowerPlate, 1.06);
+  g.add(lowerPlate);
+
+  // Ornate upturned crest fin
+  const crest = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.28, 4), trimMat);
+  crest.position.set(side * 0.18, 0.12, 0);
+  crest.rotation.z = -side * 0.78;
+  crest.rotation.y = Math.PI / 4;
+  g.add(crest);
+
+  // Center filigree ridge bar
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.075), trimMat);
+  ridge.position.set(side * 0.05, 0.05, 0.05);
+  ridge.rotation.z = -side * 0.42;
+  g.add(ridge);
+
+  return g;
+}
+
+/**
+ * Dynamically applies weapon & armor Socket visuals onto a hand-inked SwordsmanRig
+ * (works seamlessly in both 3D BattleEngine and CharacterHub live preview).
+ */
+export function applySwordsmanEquipment(
+  rig: SwordsmanRig,
+  weapon: WeaponDef,
+  armor: ArmorDef,
+): void {
+  // 1. Weapon Socket: blade length, emissive spectrum, crossguard & starburst tint
+  const lenScale = weapon.bladeLength / 2.05;
+  const widthScale = 1 + (lenScale - 1) * 0.55;
+  rig.swordBlade.scale.set(widthScale, 1, lenScale);
+  rig.swordBlade.position.z = 0.08 + weapon.bladeLength * 0.5;
+  rig.bladeTip.scale.set(widthScale, 0.42, 1 + (lenScale - 1) * 0.35);
+  rig.bladeTip.position.z = 0.08 + weapon.bladeLength + 0.24;
+
+  rig.edgeGlow.scale.set(1 + (lenScale - 1) * 0.85, 1, lenScale * 1.04);
+  rig.edgeGlow.position.z = 0.08 + weapon.bladeLength * 0.52;
+  rig.edgeGlowMat.color.setHex(weapon.bladeEmissive);
+  rig.edgeGlowMat.opacity = weapon.isTaiji
+    ? 0.65
+    : weapon.id === 'qingfeng'
+      ? 0.45
+      : 0.58;
+
+  rig.taijiRibbon.visible = Boolean(weapon.isTaiji);
+  if (weapon.isTaiji) {
+    rig.taijiRibbon.scale.set(1.28, 1, lenScale * 1.07);
+    rig.taijiRibbon.position.z = 0.08 + weapon.bladeLength * 0.54;
+  }
+
+  rig.bladeMat.color.setHex(weapon.bladeColor);
+  rig.bladeMat.emissive.setHex(weapon.bladeEmissive);
+  rig.bladeMat.emissiveIntensity = weapon.bladeEmissiveIntensity;
+  rig.guardMat.color.setHex(weapon.guardColor);
+  rig.swordAuraMat.color.setHex(weapon.auraColor);
+  rig.hiltStarMat.color.setHex(weapon.starTint);
+
+  // 2. Armor Socket: subtle ink-friendly robe tint
+  rig.bodyMat.color.setHex(armor.robeTint);
+  rig.robeLeftMat.color.setHex(armor.robeTint);
+  rig.robeRightMat.color.setHex(armor.robeTint);
+
+  // 3. Shoulder Pauldron Sockets
+  clearAndDisposeSocket(rig.shoulderLeftSocket);
+  clearAndDisposeSocket(rig.shoulderRightSocket);
+  if (armor.hasShoulders) {
+    rig.shoulderLeftSocket.add(buildPauldron(-1, armor));
+    rig.shoulderRightSocket.add(buildPauldron(1, armor));
+  }
+
+  // 4. Back Socket Rotating Spiritual Halo (TorusGeometry)
+  clearAndDisposeSocket(rig.backSocket);
+  rig.backHaloOuter = null;
+  rig.backHaloInner = null;
+
+  if (armor.backHalo === 'gold') {
+    const outer = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xf4c856,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.96, 0.04, 10, 48),
+      ringMat,
+    );
+    outer.add(ring);
+
+    const fineRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.84, 0.015, 6, 42),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe8a3,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }),
+    );
+    outer.add(fineRing);
+
+    const nodeMat = new THREE.MeshBasicMaterial({ color: 0xffe494 });
+    const nodeGeo = new THREE.OctahedronGeometry(0.068, 0);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const bead = new THREE.Mesh(nodeGeo.clone(), nodeMat);
+      bead.position.set(Math.cos(ang) * 0.96, Math.sin(ang) * 0.96, 0);
+      outer.add(bead);
+    }
+    nodeGeo.dispose();
+
+    rig.backSocket.add(outer);
+    rig.backHaloOuter = outer;
+  } else if (armor.backHalo === 'taiji') {
+    const outer = new THREE.Group();
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.16, 0.046, 10, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xf6cf65,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }),
+    );
+    outer.add(outerRing);
+
+    const runeMat = new THREE.MeshBasicMaterial({ color: 0xfff0b8 });
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.03), runeMat);
+      spoke.position.set(Math.cos(ang) * 1.16, Math.sin(ang) * 1.16, 0);
+      spoke.rotation.z = ang + Math.PI * 0.5;
+      outer.add(spoke);
+    }
+
+    const inner = new THREE.Group();
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.86, 0.034, 10, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0x4ee2ec,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+      }),
+    );
+    inner.add(innerRing);
+
+    // Yin-Yang orbiting dual pearls
+    const yangPearl = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffe484 }),
+    );
+    yangPearl.position.set(0.86, 0, 0.02);
+    inner.add(yangPearl);
+
+    const yinPearl = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0x4ee2ec }),
+    );
+    yinPearl.position.set(-0.86, 0, 0.02);
+    inner.add(yinPearl);
+
+    rig.backSocket.add(outer, inner);
+    rig.backHaloOuter = outer;
+    rig.backHaloInner = inner;
+  }
+}
+
+interface SharedSwordNeedleGeos {
   coreFrontGeo: THREE.ConeGeometry;
   coreBackGeo: THREE.ConeGeometry;
   edgeFrontGeo: THREE.ConeGeometry;
   edgeBackGeo: THREE.ConeGeometry;
-  coreMat: THREE.MeshBasicMaterial;
-  edgeMat: THREE.MeshBasicMaterial;
 }
 
-let cachedSwordNeedle: SharedSwordNeedleAssets | null = null;
+let cachedSwordNeedleGeos: SharedSwordNeedleGeos | null = null;
+const cachedQiMaterialMap = new Map<string, THREE.MeshBasicMaterial>();
 
-function getSharedSwordNeedleAssets(): SharedSwordNeedleAssets {
-  if (cachedSwordNeedle) return cachedSwordNeedle;
+function getSharedSwordNeedleGeos(): SharedSwordNeedleGeos {
+  if (cachedSwordNeedleGeos) return cachedSwordNeedleGeos;
 
   // Razor-sharp elongated 4-sided diamond needle aligned along local +Z (forward)
   const coreFrontGeo = new THREE.ConeGeometry(0.055, 1.18, 4);
@@ -295,48 +602,100 @@ function getSharedSwordNeedleAssets(): SharedSwordNeedleAssets {
   edgeBackGeo.translate(0, 0, -0.44);
   edgeBackGeo.userData.shared = true;
 
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: 0xfffde8,
-  });
-  coreMat.userData.shared = true;
-
-  const edgeMat = new THREE.MeshBasicMaterial({
-    color: 0x4ee2ec,
-    transparent: true,
-    opacity: 0.88,
-  });
-  edgeMat.userData.shared = true;
-
-  cachedSwordNeedle = {
+  cachedSwordNeedleGeos = {
     coreFrontGeo,
     coreBackGeo,
     edgeFrontGeo,
     edgeBackGeo,
-    coreMat,
-    edgeMat,
   };
-  return cachedSwordNeedle;
+  return cachedSwordNeedleGeos;
+}
+
+function getCachedQiMaterial(
+  colorHex: number,
+  opacity: number,
+  additive = false,
+): THREE.MeshBasicMaterial {
+  const key = `${colorHex}_${opacity.toFixed(2)}_${additive ? 'a' : 'n'}`;
+  const hit = cachedQiMaterialMap.get(key);
+  if (hit) return hit;
+
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: opacity < 1 || additive,
+    opacity,
+    depthWrite: opacity >= 1 && !additive,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
+  mat.userData.shared = true;
+  cachedQiMaterialMap.set(key, mat);
+  return mat;
 }
 
 /**
- * Builds a sleek, elongated sharp diamond needle sword qi (長尖型劍氣)
- * pointing forward along local +Z.
+ * Builds an elongated 4-sided diamond needle sword qi (長尖菱形劍氣) pointing forward
+ * along local +Z, scaled across 5 width tiers (Lv.1–Lv.5) & weapon elemental tints.
  */
-export function createCrescentSwordQi(): THREE.Group {
-  const {
-    coreFrontGeo,
-    coreBackGeo,
-    edgeFrontGeo,
-    edgeBackGeo,
-    coreMat,
-    edgeMat,
-  } = getSharedSwordNeedleAssets();
+export function createCrescentSwordQi(
+  widthLevel: 1 | 2 | 3 | 4 | 5 = 1,
+  coreColor = 0xfffde8,
+  edgeColor = 0x4ee2ec,
+  isDualGlow = false,
+): THREE.Group {
+  const { coreFrontGeo, coreBackGeo, edgeFrontGeo, edgeBackGeo } =
+    getSharedSwordNeedleGeos();
+  const coreMat = getCachedQiMaterial(coreColor, 1, false);
+  const edgeMat = getCachedQiMaterial(edgeColor, 0.88, false);
+
   const g = new THREE.Group();
   g.add(new THREE.Mesh(coreFrontGeo, coreMat));
   g.add(new THREE.Mesh(coreBackGeo, coreMat));
   g.add(new THREE.Mesh(edgeFrontGeo, edgeMat));
   g.add(new THREE.Mesh(edgeBackGeo, edgeMat));
+
+  if (isDualGlow) {
+    const goldMat = getCachedQiMaterial(0xffe07a, 0.56, true);
+    const outerF = new THREE.Mesh(edgeFrontGeo, goldMat);
+    outerF.scale.set(1.26, 0.78, 1.06);
+    const outerB = new THREE.Mesh(edgeBackGeo, goldMat);
+    outerB.scale.set(1.26, 0.78, 1.06);
+    g.add(outerF, outerB);
+  }
+
+  const spec = QI_WIDTH_SPECS[widthLevel];
+  g.scale.set(spec.scaleX, spec.scaleY, spec.scaleZ);
   return g;
+}
+
+let cachedStoneGeo: THREE.OctahedronGeometry | null = null;
+let cachedStoneMatGold: THREE.MeshBasicMaterial | null = null;
+let cachedStoneMatJade: THREE.MeshBasicMaterial | null = null;
+
+/**
+ * Builds a lightweight glowing dropped Spirit Stone crystal (靈石晶體) using shared geometry/materials.
+ */
+export function createSpiritStoneMesh(variant = 0): THREE.Mesh {
+  if (!cachedStoneGeo) {
+    cachedStoneGeo = new THREE.OctahedronGeometry(0.17, 0);
+    cachedStoneGeo.scale(0.82, 1.48, 0.82);
+    cachedStoneGeo.userData.shared = true;
+  }
+  if (!cachedStoneMatGold) {
+    cachedStoneMatGold = new THREE.MeshBasicMaterial({
+      color: 0xffdf70,
+    });
+    cachedStoneMatGold.userData.shared = true;
+  }
+  if (!cachedStoneMatJade) {
+    cachedStoneMatJade = new THREE.MeshBasicMaterial({
+      color: 0x6ef0df,
+    });
+    cachedStoneMatJade.userData.shared = true;
+  }
+  return new THREE.Mesh(
+    cachedStoneGeo,
+    variant % 4 === 0 ? cachedStoneMatJade : cachedStoneMatGold,
+  );
 }
 
 interface SharedEnemyOrbGeos {
@@ -1033,26 +1392,31 @@ export function buildStageWorld(
 export interface EnemyMeshBundle {
   group: THREE.Group;
   body: THREE.Group;
+  shadow: THREE.Mesh;
   hpBarBg: THREE.Mesh;
   hpBarFill: THREE.Mesh;
   hpBarInnerWidth: number;
+  hpBarBaseY: number;
   flashMaterials: THREE.MeshStandardMaterial[];
   halo?: THREE.Mesh;
   leftArm?: THREE.Object3D;
   rightArm?: THREE.Object3D;
+  leftWing?: THREE.Object3D;
+  rightWing?: THREE.Object3D;
   hitRadius: number;
   centerHeight: number;
 }
 
 /**
  * Builds composite 5–13 part procedural 3D demon/enemy models unique to each stage,
- * plus the towering 15-HP final boss「九天魔尊」on Stage 9.
+ * plus the towering final boss「九天魔尊」on Stage 9, with optional airborne ink wings.
  */
 export function createEnemyMesh(
   stage: StageConfig,
   variant: number,
   isBoss: boolean,
   textures: BattleTextureSet,
+  isFlying = false,
 ): EnemyMeshBundle {
   const group = new THREE.Group();
   const body = new THREE.Group();
@@ -1103,6 +1467,8 @@ export function createEnemyMesh(
 
   let leftArm: THREE.Object3D | undefined;
   let rightArm: THREE.Object3D | undefined;
+  let leftWing: THREE.Object3D | undefined;
+  let rightWing: THREE.Object3D | undefined;
   let halo: THREE.Mesh | undefined;
 
   if (isBoss) {
@@ -1372,6 +1738,69 @@ export function createEnemyMesh(
         body.add(halo);
       }
     }
+
+    // Stylized eastern ink-wash pointed wings & mist ring for airborne/flying enemies
+    if (isFlying) {
+      const wingY = isQuadruped || isFox ? 1.04 : 1.48;
+      const wingZ = isQuadruped || isFox ? 0.02 : -0.26;
+      const wingX = isQuadruped || isFox ? 0.32 : 0.36;
+
+      for (const s of [-1, 1] as const) {
+        const wingPivot = new THREE.Group();
+        wingPivot.position.set(s * wingX, wingY, wingZ);
+
+        // Swept upper bone ridge
+        const ridge = new THREE.Mesh(
+          new THREE.BoxGeometry(1.18, 0.095, 0.075),
+          accentMat,
+        );
+        ridge.position.set(s * 0.56, 0.24, -0.14);
+        ridge.rotation.z = s * 0.38;
+        ridge.rotation.y = -s * 0.26;
+        wingPivot.add(ridge);
+
+        // Primary pointed wing membrane
+        const mainBlade = new THREE.Mesh(
+          new THREE.ConeGeometry(0.36, 1.42, 4),
+          primaryMat,
+        );
+        mainBlade.scale.set(0.18, 1.0, 0.95);
+        mainBlade.rotation.z = -s * 1.18;
+        mainBlade.rotation.y = -s * 0.28;
+        mainBlade.position.set(s * 0.68, 0.16, -0.2);
+        addInkOutline(mainBlade, 1.07);
+        wingPivot.add(mainBlade);
+
+        // Secondary lower pinion feather
+        const subBlade = new THREE.Mesh(
+          new THREE.ConeGeometry(0.24, 1.02, 4),
+          secondaryMat,
+        );
+        subBlade.scale.set(0.16, 1.0, 0.85);
+        subBlade.rotation.z = -s * 1.52;
+        subBlade.rotation.y = -s * 0.18;
+        subBlade.position.set(s * 0.52, -0.1, -0.22);
+        wingPivot.add(subBlade);
+
+        body.add(wingPivot);
+        if (s === -1) leftWing = wingPivot;
+        else rightWing = wingPivot;
+      }
+
+      // Subtle swirling mist halo beneath hovering feet so airborne state reads instantly
+      const cloudRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.085, 6, 16),
+        new THREE.MeshBasicMaterial({
+          color: stage.isDarkSky ? 0x5c7580 : 0x3b3832,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        }),
+      );
+      cloudRing.rotation.x = Math.PI / 2;
+      cloudRing.position.set(0, 0.04, 0);
+      body.add(cloudRing);
+    }
   }
 
   body.scale.setScalar(scale);
@@ -1421,35 +1850,37 @@ export function createEnemyMesh(
   hpBarFill.renderOrder = 22;
   hpBarBg.add(hpBarFill);
 
-  // Subtle vertical black tick dividers so multi-hit HP losses read crisply
-  const maxHp = isBoss ? stage.bossHp ?? 15 : stage.enemyHp;
-  if (maxHp > 1 && maxHp <= 15) {
-    const tickMat = new THREE.MeshBasicMaterial({
-      color: 0x050505,
-      depthTest: false,
-    });
-    const tickW = isBoss ? 0.035 : 0.028;
-    for (let t = 1; t < maxHp; t++) {
-      const tick = new THREE.Mesh(
-        new THREE.PlaneGeometry(tickW, innerH),
-        tickMat,
-      );
-      tick.position.set(-innerW * 0.5 + (t / maxHp) * innerW, 0, 0.015);
-      tick.renderOrder = 23;
-      hpBarBg.add(tick);
-    }
+  // Subtle vertical black tick dividers (5 segments for normal, 10 for boss) so HP drain reads crisply
+  const segments = isBoss ? 10 : 5;
+  const tickMat = new THREE.MeshBasicMaterial({
+    color: 0x050505,
+    depthTest: false,
+  });
+  const tickW = isBoss ? 0.036 : 0.028;
+  for (let t = 1; t < segments; t++) {
+    const tick = new THREE.Mesh(
+      new THREE.PlaneGeometry(tickW, innerH),
+      tickMat,
+    );
+    tick.position.set(-innerW * 0.5 + (t / segments) * innerW, 0, 0.015);
+    tick.renderOrder = 23;
+    hpBarBg.add(tick);
   }
 
   return {
     group,
     body,
+    shadow,
     hpBarBg,
     hpBarFill,
     hpBarInnerWidth: innerW,
+    hpBarBaseY: barY,
     flashMaterials,
     halo,
     leftArm,
     rightArm,
+    leftWing,
+    rightWing,
     hitRadius: isBoss ? 2.85 : 1.25 * scale,
     centerHeight: isBoss ? 4.2 : 1.38 * scale,
   };

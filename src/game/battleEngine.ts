@@ -1,13 +1,36 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { StageConfig } from '../data/stages';
+import {
+  FURY_BUFF_DURATION,
+  QI_WIDTH_SPECS,
+  buildStageFlyingFlags,
+  buildStageSpeedMultipliers,
+  computeReducedDamage,
+  getPotionDef,
+  getStageBaseEnemySpeed,
+  getStageBossAttack,
+  getStageBossHp,
+  getStageBossSpeed,
+  getStageEnemyAttack,
+  getStageEnemyHp,
+  rollEnemyExp,
+  rollEnemyStoneDrop,
+  type ArmorDef,
+  type HealPotionId,
+  type PotionId,
+  type WeaponDef,
+} from '../data/rpg';
 import { createBattleTextures, type BattleTextureSet } from './textures';
 import {
+  applySwordsmanEquipment,
   buildStageWorld,
   createCrescentSwordQi,
   createEnemyMesh,
   createEnemyProjectile,
+  createSpiritStoneMesh,
   createSwordsman,
+  detectSoftwareWebGL,
   groundHeightAt,
   type EnemyMeshBundle,
   type SwordsmanRig,
@@ -18,7 +41,33 @@ import { soundEngine } from './audio';
 export const PLAYER_Z = 8.0;
 export const ROAD_HALF_X = 5.5;
 export const FIRE_COOLDOWN = 0.25;
-export const MAX_HP = 3;
+/** 戰鬥中主角體積縮小 1/3（保留 2/3 比例與受擊判定半徑） */
+export const HERO_SCALE = 2 / 3;
+
+export interface BattlePlayerLoadout {
+  maxHp: number;
+  attack: number;
+  damageReduction: number;
+  weapon: WeaponDef;
+  armor: ArmorDef;
+  qiWidthLevel: 1 | 2 | 3 | 4 | 5;
+  potions: Record<PotionId, number>;
+  selectedHealPotion: HealPotionId;
+}
+
+export interface FloatingDamageEvent {
+  screenX: number;
+  screenY: number;
+  text: string;
+  kind: 'dmg' | 'crit' | 'heal' | 'playerDmg' | 'fury';
+}
+
+export interface StageClearResult {
+  killed: number;
+  total: number;
+  stonesEarned: number;
+  expEarned: number;
+}
 
 export interface BattleHudSnapshot {
   hp: number;
@@ -31,6 +80,14 @@ export interface BattleHudSnapshot {
   bossName: string;
   bossHp: number;
   bossMaxHp: number;
+  furyTimer: number;
+  furyDuration: number;
+  stonesEarned: number;
+  expEarned: number;
+  potions: Record<PotionId, number>;
+  selectedHealPotion: HealPotionId;
+  qiWidthLevel: 1 | 2 | 3 | 4 | 5;
+  effectiveAttack: number;
 }
 
 export interface CrosshairTelemetry {
@@ -40,16 +97,22 @@ export interface CrosshairTelemetry {
   lockedScreenX: number;
   lockedScreenY: number;
   fireKick: number; // 0..1 visual pulse on shot
+  heroScreenX: number;
+  heroScreenY: number;
+  heroHpOpacity: number; // 0.35 idle full -> 1.0 for 3s after dmg/heal
 }
 
 export interface BattleEngineCallbacks {
   onHudUpdate: (snapshot: BattleHudSnapshot) => void;
-  onPlayerDamage: (remainingHp: number) => void;
+  onPlayerDamage: (remainingHp: number, damageTaken: number) => void;
   onBossAppear: (bossName: string) => void;
-  onStageClear: (killed: number, total: number) => void;
+  onStageClear: (result: StageClearResult) => void;
   onGameOver: (killed: number, total: number) => void;
   onContextLost: () => void;
   onCrosshairFrame: (telemetry: CrosshairTelemetry) => void;
+  onFloatingText: (ev: FloatingDamageEvent) => void;
+  onExpGain: (amount: number) => void;
+  onPotionConsumed: (potionId: PotionId) => void;
 }
 
 interface ActiveEnemy {
@@ -61,7 +124,11 @@ interface ActiveEnemy {
   speed: number;
   hp: number;
   maxHp: number;
+  attack: number;
   isBoss: boolean;
+  isFlying: boolean;
+  altitude: number;
+  targetAltitude: number;
   age: number;
   phase: number;
   flashTimer: number;
@@ -80,7 +147,13 @@ interface ActiveProjectile {
   vel: THREE.Vector3;
   age: number;
   targetId: number | null;
-  trailTimer: number;
+  damage: number;
+  isFury: boolean;
+  extraHitRadius: number;
+  canSweepMultiple: boolean;
+  maxSweepHits: number;
+  hitIds: Set<number>;
+  postHitTimer: number;
 }
 
 interface ActiveEnemyProjectile {
@@ -89,8 +162,21 @@ interface ActiveEnemyProjectile {
   prevPos: THREE.Vector3;
   vel: THREE.Vector3;
   radius: number;
+  attack: number;
   age: number;
   isBoss: boolean;
+}
+
+interface ActiveSpiritStone {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  grounded: boolean;
+  bounces: number;
+  phase: number;
+  vacuuming: boolean;
+  vacuumDelay: number;
+  vacuumSpeed: number;
 }
 
 interface ActiveParticle {
@@ -114,25 +200,10 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
+const _proj = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
 const _closest = new THREE.Vector3();
 const _aimGround = new THREE.Vector3();
-
-/** Detect software WebGL (SwiftShader, llvmpipe, WARP) from the GPU renderer string. */
-function detectSoftwareWebGL(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 /** Shortest distance from point P to line segment AB (zero allocation). */
 function pointToSegmentDistSq(
@@ -152,6 +223,7 @@ function pointToSegmentDistSq(
 export class BattleEngine {
   private container: HTMLElement;
   private stage: StageConfig;
+  private loadout: BattlePlayerLoadout;
   private callbacks: BattleEngineCallbacks;
 
   private isSoftwareGl: boolean;
@@ -166,11 +238,11 @@ export class BattleEngine {
 
   // Shared lightweight particle geometries
   private particleGeo = new THREE.DodecahedronGeometry(0.14, 0);
-  private trailGeo = new THREE.OctahedronGeometry(0.11, 0);
   private ringGeo = new THREE.RingGeometry(0.32, 0.54, 24);
   private inkMat = new THREE.MeshBasicMaterial({ color: 0x1b1815, transparent: true });
   private goldSparkMat = new THREE.MeshBasicMaterial({ color: 0xf6cf65, transparent: true });
   private cyanSparkMat = new THREE.MeshBasicMaterial({ color: 0x4ee2ec, transparent: true });
+  private emeraldSparkMat = new THREE.MeshBasicMaterial({ color: 0x39c08b, transparent: true });
   private bossSparkMat = new THREE.MeshBasicMaterial({ color: 0xff4e36, transparent: true });
 
   // Gameplay state
@@ -203,18 +275,36 @@ export class BattleEngine {
   private lockedScreenX = 0;
   private lockedScreenY = 0;
 
-  private hp = MAX_HP;
+  private hp = 100;
+  private maxHp = 100;
+  private heroHpHighlightTimer = 0;
   private playerInvulnTimer = 0;
+  private furyTimer = 0;
+  private furyHudAccum = 0;
+  private potions: Record<PotionId, number> = {
+    small_heal: 0,
+    great_heal: 0,
+    fury_powder: 0,
+  };
+  private selectedHealPotion: HealPotionId = 'small_heal';
+  private stonesEarned = 0;
+  private expEarned = 0;
+  private stoneSoundCount = 0;
+  private stoneSoundCooldown = 0;
+
   private spawnedCount = 0;
   private killedCount = 0;
   private breachedCount = 0;
   private spawnTimer = 0.35;
   private nextEnemyId = 1;
   private bossSpawned = false;
+  private stageSpeedMults: number[] = [];
+  private stageFlyingFlags: boolean[] = [];
 
   private enemies: ActiveEnemy[] = [];
   private projectiles: ActiveProjectile[] = [];
   private enemyProjectiles: ActiveEnemyProjectile[] = [];
+  private spiritStones: ActiveSpiritStone[] = [];
   private particles: ActiveParticle[] = [];
   private shockRings: ActiveShockRing[] = [];
 
@@ -234,12 +324,25 @@ export class BattleEngine {
   constructor(
     container: HTMLElement,
     stage: StageConfig,
+    loadout: BattlePlayerLoadout,
     callbacks: BattleEngineCallbacks,
   ) {
     this.container = container;
     this.stage = stage;
+    this.loadout = loadout;
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareWebGL();
+
+    this.maxHp = Math.max(1, Math.round(loadout.maxHp));
+    this.hp = this.maxHp;
+    this.potions = { ...loadout.potions };
+    this.selectedHealPotion = loadout.selectedHealPotion;
+
+    const normalCount = stage.hasBoss
+      ? Math.max(0, stage.totalEnemies - 1)
+      : stage.totalEnemies;
+    this.stageSpeedMults = buildStageSpeedMultipliers(normalCount);
+    this.stageFlyingFlags = buildStageFlyingFlags(normalCount, stage.themeId);
 
     this.width = Math.max(1, container.clientWidth);
     this.height = Math.max(1, container.clientHeight);
@@ -327,6 +430,8 @@ export class BattleEngine {
     this.textures = createBattleTextures(stage, maxAniso);
     this.worldHandles = buildStageWorld(this.scene, stage, this.textures);
     this.swordsman = createSwordsman(this.textures.shadow, maxAniso);
+    applySwordsmanEquipment(this.swordsman, loadout.weapon, loadout.armor);
+    this.swordsman.root.scale.setScalar(HERO_SCALE);
     this.swordsman.root.position.set(0, groundHeightAt(PLAYER_Z), PLAYER_Z);
     this.scene.add(this.swordsman.root);
 
@@ -387,6 +492,65 @@ export class BattleEngine {
     this.renderer.setSize(this.width, this.height, false);
   }
 
+  public useHealPotion(specificId?: HealPotionId): boolean {
+    if (this.disposed || this.ended || this.paused || this.hp <= 0) return false;
+    if (this.hp >= this.maxHp) return false;
+
+    let chosen: HealPotionId | null = null;
+    if (specificId) {
+      if (this.potions[specificId] > 0) chosen = specificId;
+    } else if (this.potions[this.selectedHealPotion] > 0) {
+      chosen = this.selectedHealPotion;
+    } else {
+      const alt: HealPotionId =
+        this.selectedHealPotion === 'small_heal' ? 'great_heal' : 'small_heal';
+      if (this.potions[alt] > 0) chosen = alt;
+    }
+    if (!chosen) return false;
+
+    const def = getPotionDef(chosen);
+    const ratio = def.healRatio ?? 0.5;
+    const prevHp = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + Math.max(1, Math.round(this.maxHp * ratio)));
+    const healed = this.hp - prevHp;
+    this.potions[chosen] = Math.max(0, this.potions[chosen] - 1);
+    this.heroHpHighlightTimer = 3.0;
+
+    _v1.set(this.playerX, groundHeightAt(PLAYER_Z) + 1.6 * HERO_SCALE, PLAYER_Z);
+    this.spawnBurst(_v1, 14, 'emerald', 5.2);
+    this.spawnShockRing(_v1, 2.4, 0x39c08b);
+    soundEngine.playPotionUse('heal');
+
+    _v2.set(this.playerX, groundHeightAt(PLAYER_Z) + 3.05 * HERO_SCALE, PLAYER_Z);
+    this.emitFloatingTextAtWorld(_v2, `+${healed}`, 'heal');
+
+    this.callbacks.onPotionConsumed(chosen);
+    this.emitHud();
+    return true;
+  }
+
+  public useFuryPotion(): boolean {
+    if (this.disposed || this.ended || this.paused || this.hp <= 0) return false;
+    if (this.potions.fury_powder <= 0) return false;
+
+    this.potions.fury_powder = Math.max(0, this.potions.fury_powder - 1);
+    this.furyTimer = FURY_BUFF_DURATION;
+    this.furyHudAccum = 0;
+
+    _v1.set(this.playerX, groundHeightAt(PLAYER_Z) + 1.7 * HERO_SCALE, PLAYER_Z);
+    this.spawnBurst(_v1, 18, 'gold', 7.2);
+    this.spawnBurst(_v1, 12, 'cyan', 6.4);
+    this.spawnShockRing(_v1, 3.6, 0xffe07a);
+    soundEngine.playPotionUse('fury');
+
+    _v2.set(this.playerX, groundHeightAt(PLAYER_Z) + 3.3 * HERO_SCALE, PLAYER_Z);
+    this.emitFloatingTextAtWorld(_v2, '狂靈暴氣！', 'fury');
+
+    this.callbacks.onPotionConsumed('fury_powder');
+    this.emitHud();
+    return true;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
       this.moveLeft = true;
@@ -395,6 +559,10 @@ export class BattleEngine {
     } else if (e.code === 'Space') {
       e.preventDefault();
       this.spaceFiring = true;
+    } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'Digit1')) {
+      this.useHealPotion();
+    } else if (!e.repeat && (e.code === 'KeyE' || e.code === 'Digit2')) {
+      this.useFuryPotion();
     }
   }
 
@@ -481,7 +649,19 @@ export class BattleEngine {
       this.elapsed += dt;
       this.updateWorldDecor(dt);
 
+      if (this.heroHpHighlightTimer > 0) {
+        this.heroHpHighlightTimer = Math.max(0, this.heroHpHighlightTimer - dt);
+      }
+
       if (!this.ended) {
+        if (this.furyTimer > 0) {
+          this.furyTimer = Math.max(0, this.furyTimer - dt);
+          this.furyHudAccum += dt;
+          if (this.furyTimer === 0 || this.furyHudAccum >= 0.16) {
+            this.furyHudAccum = 0;
+            this.emitHud();
+          }
+        }
         this.updatePlayer(dt);
         this.updateAim();
         this.updateSpawning(dt);
@@ -494,6 +674,7 @@ export class BattleEngine {
         this.updatePlayerIdleVisuals(dt);
       }
 
+      this.updateSpiritStones(dt);
       this.updateParticles(dt);
       this.updateCamera(dt);
       this.pushCrosshairTelemetry(dt);
@@ -581,15 +762,38 @@ export class BattleEngine {
 
     this.swordsman.swordPivot.position.set(handX, handY, handZ);
     this.swordsman.swordPivot.lookAt(this.aimPoint);
-    this.swordsman.swordAura.rotation.z += dt * 3.2;
+    this.swordsman.swordAura.rotation.z += dt * (this.furyTimer > 0 ? 7.5 : 3.2);
+    if (this.swordsman.taijiRibbon.visible) {
+      this.swordsman.taijiRibbon.rotation.z += dt * 3.8;
+    }
 
-    // Golden hilt starburst flare (blazes brightly when launching a sharp needle sword qi!)
-    const starScale = 0.72 + Math.sin(t * 4.5) * 0.06 + this.swordRecoil * 0.95;
+    // Rotate armor backSocket spiritual halos smoothly
+    if (this.swordsman.backHaloOuter) {
+      this.swordsman.backHaloOuter.rotation.z += dt * (this.furyTimer > 0 ? 1.65 : 0.52);
+    }
+    if (this.swordsman.backHaloInner) {
+      this.swordsman.backHaloInner.rotation.z -= dt * (this.furyTimer > 0 ? 2.25 : 0.78);
+    }
+
+    // Starburst flare on sword crossguard (intensifies on fire & during 狂靈暴氣散)
+    const furyBoost = this.furyTimer > 0 ? 0.35 + Math.sin(t * 14) * 0.1 : 0;
+    const starScale =
+      0.72 + Math.sin(t * 4.5) * 0.06 + this.swordRecoil * 0.95 + furyBoost;
     this.swordsman.hiltStar.position.set(handX + 0.04, handY, handZ + 0.14);
     this.swordsman.hiltStar.scale.setScalar(starScale);
     this.swordsman.hiltStar.rotation.z = t * 0.45 + this.swordRecoil * 0.6;
-    (this.swordsman.hiltStar.material as THREE.MeshBasicMaterial).opacity =
-      Math.min(1, 0.58 + this.swordRecoil * 0.42);
+    this.swordsman.hiltStarMat.opacity = Math.min(
+      1,
+      0.58 + this.swordRecoil * 0.42 + (this.furyTimer > 0 ? 0.25 : 0),
+    );
+  }
+
+  private getEnemyCenterY(enemy: ActiveEnemy): number {
+    return (
+      groundHeightAt(enemy.z) +
+      enemy.bundle.body.position.y +
+      enemy.bundle.centerHeight
+    );
   }
 
   private updateAim(): void {
@@ -599,13 +803,13 @@ export class BattleEngine {
     );
     this.raycaster.setFromCamera(_ndc, this.camera);
 
-    // 1. Gentle magnetic lock-on toward any active enemy near the pointer ray
+    // 1. Gentle magnetic lock-on toward any active ground or flying enemy near the pointer ray
     let bestEnemy: ActiveEnemy | null = null;
     let bestScore = Infinity;
     const ray = this.raycaster.ray;
 
     for (const enemy of this.enemies) {
-      const ey = groundHeightAt(enemy.z) + enemy.bundle.centerHeight;
+      const ey = this.getEnemyCenterY(enemy);
       _v4.set(enemy.x, ey, enemy.z);
 
       // Ignore enemies behind camera
@@ -617,7 +821,10 @@ export class BattleEngine {
       const perpDist = _closest.distanceTo(_v4);
       const magnetRadius = enemy.isBoss
         ? 2.2
-        : Math.max(enemy.bundle.hitRadius * 0.72, 0.75);
+        : Math.max(
+            enemy.bundle.hitRadius * (enemy.isFlying ? 0.88 : 0.72),
+            enemy.isFlying ? 0.86 : 0.75,
+          );
 
       if (perpDist <= magnetRadius) {
         // Prefer closer perpendicular match, slight bias toward nearer enemies
@@ -630,7 +837,7 @@ export class BattleEngine {
     }
 
     if (bestEnemy) {
-      const ey = groundHeightAt(bestEnemy.z) + bestEnemy.bundle.centerHeight;
+      const ey = this.getEnemyCenterY(bestEnemy);
       this.aimPoint.set(bestEnemy.x, ey, bestEnemy.z);
       this.lockedEnemyId = bestEnemy.id;
 
@@ -659,7 +866,7 @@ export class BattleEngine {
       _aimGround.y = THREE.MathUtils.clamp(
         _aimGround.y,
         groundHeightAt(_aimGround.z) + 0.8,
-        groundHeightAt(_aimGround.z) + 12,
+        groundHeightAt(_aimGround.z) + 13,
       );
       this.aimPoint.copy(_aimGround);
     }
@@ -680,22 +887,42 @@ export class BattleEngine {
     this.fireKick = 1.0;
     this.slashIndex += 1;
 
-    // World origin at tip of floating spirit sword
+    // World origin at tip of floating spirit sword (scaled to hero rig)
     const origin = new THREE.Vector3();
     this.swordsman.swordPivot.getWorldPosition(origin);
     _v1.subVectors(this.aimPoint, origin).normalize();
-    origin.addScaledVector(_v1, 1.05);
+    origin.addScaledVector(_v1, 1.05 * HERO_SCALE);
 
-    const mesh = createCrescentSwordQi();
+    const isFury = this.furyTimer > 0;
+    const activeWidth: 1 | 2 | 3 | 4 | 5 = isFury ? 5 : this.loadout.qiWidthLevel;
+    const spec = QI_WIDTH_SPECS[activeWidth];
+    const effectiveDamage = Math.max(
+      1,
+      Math.round(this.loadout.attack * (isFury ? 2 : 1)),
+    );
+    const wDef = this.loadout.weapon;
+    const isDualGlow = Boolean(wDef.isTaiji || isFury);
+
+    const mesh = createCrescentSwordQi(
+      activeWidth,
+      wDef.qiCoreColor,
+      isFury ? 0xffe07a : wDef.qiEdgeColor,
+      isDualGlow,
+    );
     mesh.position.copy(origin);
     mesh.lookAt(this.aimPoint);
-    // Alternating dynamic calligraphy slash tilt
-    const tiltAngles = [0.22, -0.26, 0.04, -0.35, 0.32];
+    // Alternating subtle calligraphy slash tilt (flatter on wide blades for horizontal cleave)
+    const tiltAngles =
+      activeWidth >= 4
+        ? [0.06, -0.06, 0.02, -0.08, 0.08]
+        : [0.22, -0.26, 0.04, -0.35, 0.32];
     mesh.rotateZ(tiltAngles[this.slashIndex % tiltAngles.length]);
     this.scene.add(mesh);
 
     const speed = 62;
     const vel = _v1.clone().multiplyScalar(speed);
+    const maxSweepHits =
+      activeWidth >= 5 ? 4 : activeWidth === 4 ? 3 : activeWidth === 3 ? 2 : 1;
 
     this.projectiles.push({
       mesh,
@@ -704,11 +931,16 @@ export class BattleEngine {
       vel,
       age: 0,
       targetId: this.lockedEnemyId,
-      trailTimer: 0,
+      damage: effectiveDamage,
+      isFury,
+      extraHitRadius: spec.extraHitRadius,
+      canSweepMultiple: spec.canSweepMultiple,
+      maxSweepHits,
+      hitIds: new Set<number>(),
+      postHitTimer: 0,
     });
 
-    // Tiny launch spark at sword tip matching focused sword-qi point
-    this.spawnBurst(origin, 2, 'cyan', 3.2);
+    // Clean sword-qi launch (no blue bubble particles beside the sword)
     soundEngine.playSwordSlash();
   }
 
@@ -744,33 +976,66 @@ export class BattleEngine {
     this.spawnedCount += 1;
 
     let spawnX = 0;
+    let spawnZ = -36.5;
     if (isBoss) {
       spawnX = 0;
+      spawnZ = -36.5;
       this.bossSpawned = true;
-    } else if (this.stage.behavior === 'formation') {
-      // Disciplined 3-lane celestial formation
-      const lanes = [-3.9, 0, 3.9, -2.1, 2.1];
-      spawnX = lanes[idx % lanes.length];
     } else {
-      // Spread nicely across playable width while avoiding immediate overlap
-      const laneBucket = ((idx * 3 + Math.floor(Math.random() * 2)) % 5) - 2;
-      spawnX = THREE.MathUtils.clamp(
-        laneBucket * 2.15 + (Math.random() - 0.5) * 1.1,
-        -ROAD_HALF_X + 0.7,
-        ROAD_HALF_X - 0.7,
-      );
+      // Wide random far-range spawn area: X in [-5.2, +5.2], Z in [-42, -34]
+      let bestX = (Math.random() * 2 - 1) * 5.2;
+      let bestZ = -42 + Math.random() * 8;
+      let bestMinDist = -1;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const cx = (Math.random() * 2 - 1) * 5.2;
+        const cz = -42 + Math.random() * 8;
+        let minDist = Infinity;
+        for (const existing of this.enemies) {
+          const d = Math.hypot(existing.x - cx, existing.z - cz);
+          if (d < minDist) minDist = d;
+        }
+        if (minDist > bestMinDist) {
+          bestMinDist = minDist;
+          bestX = cx;
+          bestZ = cz;
+        }
+        if (minDist >= 2.8) break;
+      }
+      spawnX = bestX;
+      spawnZ = bestZ;
     }
 
-    const spawnZ = isBoss ? -36.5 : -35.5 - Math.random() * 2.5;
-    const bundle = createEnemyMesh(this.stage, idx, isBoss, this.textures);
+    const isFlying = !isBoss && Boolean(this.stageFlyingFlags[idx]);
+    const targetAltitude = isFlying ? 2.25 + Math.random() * 2.55 : 0;
+    const startAltitude = isFlying ? targetAltitude + 2.8 : 0;
+
+    const bundle = createEnemyMesh(
+      this.stage,
+      idx,
+      isBoss,
+      this.textures,
+      isFlying,
+    );
     const sy = groundHeightAt(spawnZ);
     bundle.group.position.set(spawnX, sy, spawnZ);
+    if (isFlying) {
+      bundle.body.position.y = startAltitude;
+      bundle.hpBarBg.position.y = bundle.hpBarBaseY + startAltitude;
+    }
     this.scene.add(bundle.group);
 
-    const maxHp = isBoss ? this.stage.bossHp ?? 15 : this.stage.enemyHp;
+    // 1.5x exponential HP/ATK scaling per stage (Boss = 3x HP & 1.5x ATK of Stage 9)
+    const maxHp = isBoss
+      ? getStageBossHp(this.stage.id)
+      : getStageEnemyHp(this.stage.id);
+    const attack = isBoss
+      ? getStageBossAttack(this.stage.id)
+      : getStageEnemyAttack(this.stage.id);
+    // 2x slower baseline + 10% faster per stage + 10%~50% per-enemy speed tier variation
+    const speedMult = this.stageSpeedMults[idx] ?? 1;
     const speed = isBoss
-      ? 2.45
-      : this.stage.enemySpeed * (0.9 + Math.random() * 0.2);
+      ? getStageBossSpeed()
+      : getStageBaseEnemySpeed(this.stage.id) * speedMult;
 
     this.enemies.push({
       id: this.nextEnemyId++,
@@ -781,7 +1046,11 @@ export class BattleEngine {
       speed,
       hp: maxHp,
       maxHp,
+      attack,
       isBoss,
+      isFlying,
+      altitude: startAltitude,
+      targetAltitude,
       age: 0,
       phase: Math.random() * Math.PI * 2,
       flashTimer: 0,
@@ -795,8 +1064,8 @@ export class BattleEngine {
       windupTimer: 0,
     });
 
-    // Dramatic ink spawn mist puff
-    _v1.set(spawnX, sy + (isBoss ? 3.2 : 1.5), spawnZ);
+    // Dramatic ink spawn mist puff (elevated for airborne swoop-in demons)
+    _v1.set(spawnX, sy + startAltitude + (isBoss ? 3.2 : 1.5), spawnZ);
     this.spawnBurst(_v1, isBoss ? 24 : 8, isBoss ? 'boss' : 'ink', isBoss ? 11 : 5);
 
     if (isBoss) {
@@ -873,16 +1142,40 @@ export class BattleEngine {
       const gy = groundHeightAt(e.z);
       e.bundle.group.position.set(e.x, gy, e.z);
 
-      // Lively walk bob / floating hover animation
-      const isHover =
-        this.stage.themeId === 'ghost_ferry' || this.stage.themeId === 'jade_pond';
-      const bob = isHover
-        ? 0.25 + Math.sin(e.age * 4.2 + e.phase) * 0.2
-        : Math.abs(Math.sin(e.age * (e.isBoss ? 4.2 : 8.2) + e.phase)) *
-          (e.isBoss ? 0.22 : 0.16);
-      e.bundle.body.position.y = bob;
-      e.bundle.body.rotation.z =
-        Math.sin(e.age * (e.isBoss ? 2.1 : 6.2) + e.phase) * (e.isBoss ? 0.04 : 0.07);
+      // Lively walk bob / genuine airborne swoop & flapping wings animation
+      if (e.isFlying) {
+        e.altitude = THREE.MathUtils.damp(e.altitude, e.targetAltitude, 1.85, dt);
+        const hoverY = e.altitude + Math.sin(e.age * 2.4 + e.phase) * 0.58;
+        e.bundle.body.position.y = hoverY;
+        e.bundle.body.rotation.z = Math.sin(e.age * 2.8 + e.phase) * 0.11;
+        e.bundle.hpBarBg.position.y = e.bundle.hpBarBaseY + hoverY;
+
+        // Soften & shrink ground contact shadow as demon flies higher
+        const altFactor = THREE.MathUtils.clamp(hoverY / 6.5, 0, 1);
+        e.bundle.shadow.scale.setScalar(1 - altFactor * 0.36);
+        (e.bundle.shadow.material as THREE.MeshBasicMaterial).opacity =
+          0.5 * (1 - altFactor * 0.62);
+
+        if (e.bundle.leftWing && e.bundle.rightWing) {
+          const flap = Math.sin(e.age * 10.5 + e.phase) * 0.52;
+          const sweep = Math.cos(e.age * 10.5 + e.phase) * 0.18;
+          e.bundle.leftWing.rotation.z = flap;
+          e.bundle.rightWing.rotation.z = -flap;
+          e.bundle.leftWing.rotation.y = sweep;
+          e.bundle.rightWing.rotation.y = -sweep;
+        }
+      } else {
+        const isHover =
+          this.stage.themeId === 'ghost_ferry' || this.stage.themeId === 'jade_pond';
+        const bob = isHover
+          ? 0.25 + Math.sin(e.age * 4.2 + e.phase) * 0.2
+          : Math.abs(Math.sin(e.age * (e.isBoss ? 4.2 : 8.2) + e.phase)) *
+            (e.isBoss ? 0.22 : 0.16);
+        e.bundle.body.position.y = bob;
+        e.bundle.body.rotation.z =
+          Math.sin(e.age * (e.isBoss ? 2.1 : 6.2) + e.phase) * (e.isBoss ? 0.04 : 0.07);
+        e.bundle.hpBarBg.position.y = e.bundle.hpBarBaseY;
+      }
 
       if (e.bundle.leftArm && e.bundle.rightArm) {
         const swing = Math.sin(e.age * (e.isBoss ? 4.0 : 8.0) + e.phase) * 0.35;
@@ -944,14 +1237,15 @@ export class BattleEngine {
         e.bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
       }
 
-      // Check defense-line breach (Z >= PLAYER_Z): deduct 1 jade HP & disperse demon so never deadlocks
+      // Check defense-line breach (Z >= PLAYER_Z): deduct demon's ATK (with armor reduction) & disperse
       if (e.z >= PLAYER_Z) {
-        _v1.set(e.x, gy + e.bundle.centerHeight, e.z);
+        const breachAtk = e.attack;
+        _v1.set(e.x, this.getEnemyCenterY(e), e.z);
         this.spawnBurst(_v1, 14, 'ink', 7.5);
         this.removeEnemyAt(i);
 
         this.breachedCount += 1;
-        this.applyPlayerDamage(true);
+        this.applyPlayerDamage(breachAtk, true);
         if (this.ended) return;
         this.checkStageClear();
       }
@@ -959,7 +1253,7 @@ export class BattleEngine {
   }
 
   private fireEnemyProjectile(enemy: ActiveEnemy): void {
-    const sy = groundHeightAt(enemy.z) + enemy.bundle.centerHeight;
+    const sy = this.getEnemyCenterY(enemy);
     const origin = new THREE.Vector3(enemy.x, sy, enemy.z + (enemy.isBoss ? 1.2 : 0.5));
     const orbColor =
       this.stage.themeId === 'ghost_ferry'
@@ -981,7 +1275,11 @@ export class BattleEngine {
         -ROAD_HALF_X - 0.8,
         ROAD_HALF_X + 0.8,
       );
-      const target = new THREE.Vector3(tx, groundHeightAt(PLAYER_Z) + 1.35, PLAYER_Z);
+      const target = new THREE.Vector3(
+        tx,
+        groundHeightAt(PLAYER_Z) + 1.35 * HERO_SCALE,
+        PLAYER_Z,
+      );
       const dir = target.sub(origin).normalize();
 
       const mesh = createEnemyProjectile(orbColor, enemy.isBoss);
@@ -994,6 +1292,7 @@ export class BattleEngine {
         prevPos: origin.clone(),
         vel: dir.multiplyScalar(speed),
         radius: enemy.isBoss ? 0.28 : 0.18,
+        attack: enemy.attack,
         age: 0,
         isBoss: enemy.isBoss,
       });
@@ -1012,7 +1311,7 @@ export class BattleEngine {
       this.swordsman.body.visible = true;
     }
 
-    const playerCenterY = groundHeightAt(PLAYER_Z) + 1.35;
+    const playerCenterY = groundHeightAt(PLAYER_Z) + 1.35 * HERO_SCALE;
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const ep = this.enemyProjectiles[i];
       ep.age += dt;
@@ -1022,18 +1321,19 @@ export class BattleEngine {
       ep.mesh.rotation.x += dt * 6;
       ep.mesh.rotation.y += dt * 5;
 
-      // Check collision against player dodge hitbox (fair slender core so A/D strafe feels responsive)
+      // Check collision against player dodge hitbox (shrunk by 1/3 alongside HERO_SCALE)
       _v4.set(this.playerX, playerCenterY, PLAYER_Z);
-      const hitRad = 0.68 + ep.radius;
+      const hitRad = 0.68 * HERO_SCALE + ep.radius;
       const hitPlayer =
         this.playerInvulnTimer <= 0 &&
         pointToSegmentDistSq(_v4, ep.prevPos, ep.pos) <= hitRad * hitRad;
 
       if (hitPlayer) {
+        const orbAtk = ep.attack;
         this.spawnBurst(ep.pos, 12, 'boss', 6.2);
         this.spawnShockRing(ep.pos, 2.2, 0xd93829);
         this.disposeEnemyProjectileAt(i);
-        this.applyPlayerDamage(false);
+        this.applyPlayerDamage(orbAtk, false);
         if (this.ended) return;
         continue;
       }
@@ -1058,13 +1358,19 @@ export class BattleEngine {
     this.enemyProjectiles.splice(index, 1);
   }
 
-  private applyPlayerDamage(ignoreInvuln: boolean): void {
+  private applyPlayerDamage(rawAttack: number, ignoreInvuln: boolean): void {
     if (!ignoreInvuln && this.playerInvulnTimer > 0) return;
-    this.hp = Math.max(0, this.hp - 1);
-    this.playerInvulnTimer = 0.9;
+    const taken = computeReducedDamage(rawAttack, this.loadout.damageReduction);
+    this.hp = Math.max(0, this.hp - taken);
+    this.heroHpHighlightTimer = 3.0;
+    this.playerInvulnTimer = 0.72;
     this.shakeIntensity = 0.55;
     soundEngine.playDamage();
-    this.callbacks.onPlayerDamage(this.hp);
+
+    _v2.set(this.playerX, groundHeightAt(PLAYER_Z) + 3.0 * HERO_SCALE, PLAYER_Z);
+    this.emitFloatingTextAtWorld(_v2, `-${taken}`, 'playerDmg');
+
+    this.callbacks.onPlayerDamage(this.hp, taken);
     this.emitHud();
 
     if (this.hp <= 0) {
@@ -1085,11 +1391,7 @@ export class BattleEngine {
       if (p.targetId !== null) {
         const tgt = this.enemies.find((en) => en.id === p.targetId);
         if (tgt && tgt.z < p.pos.z + 2) {
-          _v1.set(
-            tgt.x,
-            groundHeightAt(tgt.z) + tgt.bundle.centerHeight,
-            tgt.z,
-          );
+          _v1.set(tgt.x, this.getEnemyCenterY(tgt), tgt.z);
           _v2.subVectors(_v1, p.pos).normalize();
           const speed = p.vel.length();
           p.vel.lerp(_v2.multiplyScalar(speed), Math.min(1, dt * 8.5));
@@ -1103,55 +1405,115 @@ export class BattleEngine {
       _v3.copy(p.pos).add(p.vel);
       p.mesh.lookAt(_v3);
 
-      // Trail cyan-gold sparkles
-      p.trailTimer -= dt;
-      if (p.trailTimer <= 0 && this.particles.length < 180) {
-        p.trailTimer = this.isSoftwareGl ? 0.045 : 0.022;
-        this.spawnTrailSpark(p.pos);
+      // Segment-sphere collision against all active ground & flying enemies (zero tunneling + wide-blade sweep!)
+      if (p.hitIds.size > 0) {
+        p.postHitTimer += dt;
       }
-
-      // Segment-sphere collision against all active enemies (zero tunneling!)
-      let hit = false;
+      let shouldRemove = false;
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
-        const ey = groundHeightAt(e.z) + e.bundle.centerHeight;
+        if (p.hitIds.has(e.id)) continue;
+        const ey = this.getEnemyCenterY(e);
         _v4.set(e.x, ey, e.z);
-        const rad = e.bundle.hitRadius * 0.72 + 0.14;
+        const rad = e.bundle.hitRadius * 0.72 + p.extraHitRadius;
         if (pointToSegmentDistSq(_v4, p.prevPos, p.pos) <= rad * rad) {
-          this.damageEnemy(j, p.pos);
-          hit = true;
-          break;
+          p.hitIds.add(e.id);
+          this.damageEnemy(j, _v4.clone(), p.damage, p.isFury);
+          if (!p.canSweepMultiple || p.hitIds.size >= p.maxSweepHits) {
+            shouldRemove = true;
+            break;
+          }
         }
       }
 
-      if (hit || p.age > 1.45 || p.pos.z < -58) {
+      if (
+        shouldRemove ||
+        (p.hitIds.size > 0 && p.postHitTimer >= 0.085) ||
+        p.age > 1.45 ||
+        p.pos.z < -58
+      ) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
   }
 
-  private damageEnemy(enemyIndex: number, hitPos: THREE.Vector3): void {
+  private emitFloatingTextAtWorld(
+    worldPos: THREE.Vector3,
+    text: string,
+    kind: FloatingDamageEvent['kind'],
+  ): void {
+    _proj.copy(worldPos).project(this.camera);
+    if (_proj.z < -1 || _proj.z > 1) return;
+    const jitterX =
+      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 32 : 0;
+    const jitterY =
+      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 14 : 0;
+    const screenX = ((_proj.x + 1) * 0.5) * this.width + jitterX;
+    const screenY = ((-_proj.y + 1) * 0.5) * this.height + jitterY;
+    this.callbacks.onFloatingText({ screenX, screenY, text, kind });
+  }
+
+  private damageEnemy(
+    enemyIndex: number,
+    hitPos: THREE.Vector3,
+    damage: number,
+    isFury: boolean,
+  ): void {
     const e = this.enemies[enemyIndex];
-    e.hp -= 1;
+    if (!e) return;
+    e.hp = Math.max(0, e.hp - damage);
     e.flashTimer = 0.13;
-    e.staggerZ = e.isBoss ? 0.12 : 0.45;
+    e.staggerZ = e.isBoss ? 0.1 : 0.42;
     if (!e.isBoss) {
-      e.z = Math.max(-37, e.z - 0.55);
+      e.z = Math.max(-42, e.z - 0.48);
     }
+
+    // Floating vivid red ink damage number projected to 2D HUD canvas
+    _v2.set(hitPos.x, hitPos.y + (e.isBoss ? 1.8 : 0.75), hitPos.z);
+    this.emitFloatingTextAtWorld(_v2, `-${damage}`, isFury ? 'crit' : 'dmg');
 
     const killed = e.hp <= 0;
     soundEngine.playHit(killed, e.isBoss);
 
     // Hit ink + gold splash explosion
-    this.spawnBurst(hitPos, killed ? (e.isBoss ? 34 : 16) : 8, 'gold', killed ? 9.5 : 6.5);
-    this.spawnBurst(hitPos, killed ? (e.isBoss ? 28 : 14) : 5, 'ink', killed ? 8.5 : 5.5);
-    this.spawnShockRing(hitPos, killed ? (e.isBoss ? 7.5 : 3.2) : 1.9, killed ? 0xe8bc52 : 0x4ee2ec);
+    this.spawnBurst(
+      hitPos,
+      killed ? (e.isBoss ? 34 : 16) : 7,
+      'gold',
+      killed ? 9.5 : 6.2,
+    );
+    this.spawnBurst(
+      hitPos,
+      killed ? (e.isBoss ? 28 : 14) : 4,
+      'ink',
+      killed ? 8.5 : 5.2,
+    );
+    this.spawnShockRing(
+      hitPos,
+      killed ? (e.isBoss ? 7.5 : 3.2) : 1.85,
+      killed ? 0xe8bc52 : isFury ? 0xffe07a : this.loadout.weapon.qiEdgeColor,
+    );
 
     if (killed) {
-      this.shakeIntensity = Math.max(this.shakeIntensity, e.isBoss ? 0.65 : 0.16);
+      const killX = e.x;
+      const killZ = e.z;
+      const killAltitude = e.isFlying ? Math.max(0, e.bundle.body.position.y) : 0;
+      const wasBoss = e.isBoss;
+      this.shakeIntensity = Math.max(this.shakeIntensity, wasBoss ? 0.65 : 0.16);
       this.removeEnemyAt(enemyIndex);
       this.killedCount += 1;
+
+      // Grant EXP immediately & allow live mid-battle level-up
+      const expGain = rollEnemyExp(wasBoss);
+      this.expEarned += expGain;
+      this.callbacks.onExpGain(expGain);
+
+      // Scatter glowing spirit stones (8~18 crystals) onto the stone stairway (raining down if airborne)
+      const drop = rollEnemyStoneDrop(this.stage.id, wasBoss);
+      this.stonesEarned += drop.totalStones;
+      this.spawnSpiritStones(killX, killZ, drop.particleCount, wasBoss, killAltitude);
+
       this.emitHud();
       this.checkStageClear();
     } else {
@@ -1165,6 +1527,122 @@ export class BattleEngine {
       if (e.isBoss) {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
         this.emitHud();
+      }
+    }
+  }
+
+  private spawnSpiritStones(
+    x: number,
+    z: number,
+    count: number,
+    isBoss: boolean,
+    altitudeOffset = 0,
+  ): void {
+    const cap = this.isSoftwareGl ? 90 : 170;
+    const baseY = groundHeightAt(z) + altitudeOffset + (isBoss ? 1.8 : 1.0);
+    for (let i = 0; i < count; i++) {
+      if (this.spiritStones.length >= cap) break;
+      const mesh = createSpiritStoneMesh(i + this.killedCount);
+      const scale = isBoss ? 1.15 + Math.random() * 0.45 : 0.78 + Math.random() * 0.36;
+      mesh.scale.setScalar(scale);
+      const pos = new THREE.Vector3(
+        x + (Math.random() - 0.5) * 0.5,
+        baseY,
+        z + (Math.random() - 0.5) * 0.5,
+      );
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.55;
+      const spd = (isBoss ? 4.8 : 2.6) + Math.random() * (isBoss ? 4.2 : 2.8);
+      const vel = new THREE.Vector3(
+        Math.cos(ang) * spd,
+        4.6 + Math.random() * (isBoss ? 4.8 : 3.1),
+        Math.sin(ang) * spd * 0.85,
+      );
+      this.spiritStones.push({
+        mesh,
+        pos,
+        vel,
+        grounded: false,
+        bounces: 0,
+        phase: Math.random() * Math.PI * 2,
+        vacuuming: false,
+        vacuumDelay: 0,
+        vacuumSpeed: 18,
+      });
+    }
+  }
+
+  private updateSpiritStones(dt: number): void {
+    if (this.stoneSoundCooldown > 0) {
+      this.stoneSoundCooldown = Math.max(0, this.stoneSoundCooldown - dt);
+    }
+    const targetX = this.playerX;
+    const targetY = groundHeightAt(PLAYER_Z) + 1.48 * HERO_SCALE;
+    const targetZ = PLAYER_Z;
+
+    for (let i = this.spiritStones.length - 1; i >= 0; i--) {
+      const s = this.spiritStones[i];
+      if (s.vacuuming) {
+        if (s.vacuumDelay > 0) {
+          s.vacuumDelay -= dt;
+          s.mesh.rotation.y += dt * 7;
+          continue;
+        }
+        _v1.set(targetX - s.pos.x, targetY - s.pos.y, targetZ - s.pos.z);
+        const dist = _v1.length();
+        s.vacuumSpeed = Math.min(82, s.vacuumSpeed + dt * 95);
+        const step = s.vacuumSpeed * dt;
+        if (dist <= Math.max(0.85, step)) {
+          this.scene.remove(s.mesh);
+          this.spiritStones.splice(i, 1);
+          if (this.stoneSoundCooldown <= 0 && this.stoneSoundCount < 14) {
+            soundEngine.playStoneCollect(this.stoneSoundCount);
+            this.stoneSoundCount += 1;
+            this.stoneSoundCooldown = 0.055;
+            _v2.set(targetX, targetY, targetZ - 0.15);
+            this.spawnBurst(_v2, 2, 'gold', 2.8);
+          }
+          continue;
+        }
+        _v1.multiplyScalar(step / dist);
+        // Gentle vertical arc while flying into hero
+        s.pos.add(_v1);
+        s.pos.y += Math.sin(Math.min(1, dist / 24) * Math.PI) * dt * 2.2;
+        s.mesh.position.copy(s.pos);
+        s.mesh.rotation.y += dt * 14;
+        s.mesh.rotation.x += dt * 9;
+        continue;
+      }
+
+      if (!s.grounded) {
+        s.vel.y -= 16.5 * dt;
+        s.pos.addScaledVector(s.vel, dt);
+        s.pos.x = THREE.MathUtils.clamp(s.pos.x, -ROAD_HALF_X - 0.35, ROAD_HALF_X + 0.35);
+        const floorY = groundHeightAt(s.pos.z) + 0.24;
+        if (s.pos.y <= floorY) {
+          s.pos.y = floorY;
+          if (s.bounces < 1 && Math.abs(s.vel.y) > 2.2) {
+            s.vel.y = Math.abs(s.vel.y) * 0.36;
+            s.vel.x *= 0.48;
+            s.vel.z *= 0.48;
+            s.bounces += 1;
+          } else {
+            s.grounded = true;
+            s.vel.set(0, 0, 0);
+          }
+        }
+        s.mesh.position.copy(s.pos);
+        s.mesh.rotation.y += dt * 5.2;
+      } else {
+        const floorY = groundHeightAt(s.pos.z) + 0.28;
+        s.mesh.position.set(
+          s.pos.x,
+          floorY + Math.sin(this.elapsed * 3.6 + s.phase) * 0.09,
+          s.pos.z,
+        );
+        s.mesh.rotation.y += dt * 2.8;
       }
     }
   }
@@ -1187,40 +1665,32 @@ export class BattleEngine {
         this.spawnBurst(this.enemyProjectiles[i].pos, 4, 'gold', 3.5);
         this.disposeEnemyProjectileAt(i);
       }
+
+      // Trigger golden spirit stone vacuum stream into hero during the 2.0s seal hold!
+      this.stoneSoundCount = 0;
+      this.stoneSoundCooldown = 0.08;
+      this.spiritStones.forEach((s, idx) => {
+        s.vacuuming = true;
+        s.vacuumDelay = (idx % 10) * 0.03 + Math.random() * 0.14;
+        s.vacuumSpeed = 20 + Math.random() * 10;
+      });
+
       this.swordsman.body.visible = true;
       this.ended = true;
       this.isFiring = false;
-      this.callbacks.onStageClear(this.killedCount, this.stage.totalEnemies);
+      this.callbacks.onStageClear({
+        killed: this.killedCount,
+        total: this.stage.totalEnemies,
+        stonesEarned: this.stonesEarned,
+        expEarned: this.expEarned,
+      });
     }
-  }
-
-  private spawnTrailSpark(pos: THREE.Vector3): void {
-    const mat = Math.random() > 0.35 ? this.cyanSparkMat : this.goldSparkMat;
-    const m = new THREE.Mesh(this.trailGeo, mat);
-    m.position.set(
-      pos.x + (Math.random() - 0.5) * 0.08,
-      pos.y + (Math.random() - 0.5) * 0.08,
-      pos.z,
-    );
-    this.scene.add(m);
-    this.particles.push({
-      mesh: m,
-      vel: new THREE.Vector3(
-        (Math.random() - 0.5) * 0.35,
-        0.15 + Math.random() * 0.25,
-        0.6,
-      ),
-      age: 0,
-      life: 0.14 + Math.random() * 0.08,
-      startScale: 0.32,
-      gravity: 0,
-    });
   }
 
   private spawnBurst(
     pos: THREE.Vector3,
     count: number,
-    kind: 'ink' | 'gold' | 'cyan' | 'boss',
+    kind: 'ink' | 'gold' | 'cyan' | 'emerald' | 'boss',
     speed: number,
   ): void {
     const actualCount = this.isSoftwareGl ? Math.max(3, Math.ceil(count * 0.6)) : count;
@@ -1229,9 +1699,11 @@ export class BattleEngine {
         ? this.inkMat
         : kind === 'cyan'
           ? this.cyanSparkMat
-          : kind === 'boss'
-            ? this.bossSparkMat
-            : this.goldSparkMat;
+          : kind === 'emerald'
+            ? this.emeraldSparkMat
+            : kind === 'boss'
+              ? this.bossSparkMat
+              : this.goldSparkMat;
 
     for (let i = 0; i < actualCount; i++) {
       if (this.particles.length > 210) break;
@@ -1335,6 +1807,23 @@ export class BattleEngine {
 
   private pushCrosshairTelemetry(dt: number): void {
     this.fireKick = THREE.MathUtils.damp(this.fireKick, 0, 14, dt);
+
+    // Project scaled hero head anchor directly to 2D screen coordinates for overhead numeric HP bar
+    _proj.set(
+      this.playerX - 0.08 * HERO_SCALE,
+      groundHeightAt(PLAYER_Z) + 3.22 * HERO_SCALE + 0.14,
+      PLAYER_Z,
+    );
+    _proj.project(this.camera);
+    const heroScreenX = ((_proj.x + 1) * 0.5) * this.width;
+    const heroScreenY = ((-_proj.y + 1) * 0.5) * this.height;
+    const heroHpOpacity =
+      this.heroHpHighlightTimer > 0
+        ? 1
+        : this.hp >= this.maxHp
+          ? 0.35
+          : 0.55;
+
     this.callbacks.onCrosshairFrame({
       x: this.pointerClientX,
       y: this.pointerClientY,
@@ -1342,23 +1831,41 @@ export class BattleEngine {
       lockedScreenX: this.lockedScreenX,
       lockedScreenY: this.lockedScreenY,
       fireKick: this.fireKick,
+      heroScreenX,
+      heroScreenY,
+      heroHpOpacity,
     });
   }
 
   private emitHud(): void {
     const boss = this.enemies.find((e) => e.isBoss);
     const resolved = this.killedCount + this.breachedCount;
+    const isFury = this.furyTimer > 0;
+    const bossMaxHp = getStageBossHp(this.stage.id);
     this.callbacks.onHudUpdate({
       hp: this.hp,
-      maxHp: MAX_HP,
+      maxHp: this.maxHp,
       remaining: Math.max(0, this.stage.totalEnemies - resolved),
       killed: this.killedCount,
       breached: this.breachedCount,
       total: this.stage.totalEnemies,
-      bossActive: Boolean(boss) || (this.bossSpawned && this.killedCount < this.stage.totalEnemies && !this.ended && Boolean(boss)),
+      bossActive:
+        Boolean(boss) ||
+        (this.bossSpawned &&
+          this.killedCount < this.stage.totalEnemies &&
+          !this.ended &&
+          Boolean(boss)),
       bossName: this.stage.bossName ?? '九天魔尊',
       bossHp: boss ? boss.hp : 0,
-      bossMaxHp: this.stage.bossHp ?? 15,
+      bossMaxHp,
+      furyTimer: this.furyTimer,
+      furyDuration: FURY_BUFF_DURATION,
+      stonesEarned: this.stonesEarned,
+      expEarned: this.expEarned,
+      potions: { ...this.potions },
+      selectedHealPotion: this.selectedHealPotion,
+      qiWidthLevel: isFury ? 5 : this.loadout.qiWidthLevel,
+      effectiveAttack: Math.round(this.loadout.attack * (isFury ? 2 : 1)),
     });
   }
 
@@ -1399,11 +1906,11 @@ export class BattleEngine {
     });
 
     this.particleGeo.dispose();
-    this.trailGeo.dispose();
     this.ringGeo.dispose();
     this.inkMat.dispose();
     this.goldSparkMat.dispose();
     this.cyanSparkMat.dispose();
+    this.emeraldSparkMat.dispose();
     this.bossSparkMat.dispose();
     this.swordsman.disposeTextures();
     this.textures.dispose();
