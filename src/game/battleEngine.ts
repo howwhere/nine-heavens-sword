@@ -280,6 +280,7 @@ export class BattleEngine {
 
   private playerX = 0;
   private playerVelX = 0;
+  private airborneVelX = 0;
   private playerY = 0;
   private playerVelY = 0;
   private apexHangTimer = 0;
@@ -822,40 +823,54 @@ export class BattleEngine {
   }
 
   private updatePlayer(dt: number): void {
-    const input =
-      (this.moveRight || this.touchRight ? 1 : 0) -
-      (this.moveLeft || this.touchLeft ? 1 : 0);
-    const maxSpeed = 10.6;
-    const targetVel = input * maxSpeed;
-    this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12, dt);
-    this.playerX = THREE.MathUtils.clamp(
-      this.playerX + this.playerVelX * dt,
-      -ROAD_HALF_X,
-      ROAD_HALF_X,
-    );
-    if (
-      (this.playerX <= -ROAD_HALF_X && this.playerVelX < 0) ||
-      (this.playerX >= ROAD_HALF_X && this.playerVelX > 0)
-    ) {
-      this.playerVelX = 0;
-    }
+    // Ground-only aerial jump with 0.1s pre-input buffer & 0.12s apex half-gravity hang-time.
+    // Horizontal velocity is locked at takeoff (parabolic inertia); left/right inputs are ignored while airborne.
+    const wasGrounded = this.playerY === 0 && this.playerVelY === 0;
+    const baseY = groundHeightAt(PLAYER_Z);
 
-    // Ground-only aerial jump with 0.1s pre-input buffer & 0.18s apex half-gravity hang-time
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
-    const baseY = groundHeightAt(PLAYER_Z);
-    if (this.jumpBufferTimer > 0 && this.playerY <= 0.001 && this.playerVelY <= 0) {
-      this.jumpBufferTimer = 0;
-      this.playerY = 0;
-      this.playerVelY = JUMP_VEL_Y;
-      this.apexHangTimer = 0;
-      soundEngine.playJump();
-      _v1.set(this.playerX, baseY + 0.08, PLAYER_Z);
-      this.spawnGroundWindRing(_v1, 3.1, 0xa8f0f6);
+
+    if (wasGrounded) {
+      const input =
+        (this.moveRight || this.touchRight ? 1 : 0) -
+        (this.moveLeft || this.touchLeft ? 1 : 0);
+      const maxSpeed = 10.6;
+      const targetVel = input * maxSpeed;
+      this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12, dt);
+      if (input === 0 && Math.abs(this.playerVelX) < 0.12) {
+        this.playerVelX = 0;
+      }
+
+      if (this.jumpBufferTimer > 0) {
+        this.jumpBufferTimer = 0;
+        this.playerY = 0;
+        this.playerVelY = JUMP_VEL_Y;
+        this.apexHangTimer = 0;
+        this.airborneVelX = this.playerVelX;
+        soundEngine.playJump();
+        _v1.set(this.playerX, baseY + 0.08, PLAYER_Z);
+        this.spawnGroundWindRing(_v1, 3.1, 0xa8f0f6);
+      }
     }
 
     if (this.playerY > 0 || this.playerVelY > 0) {
+      // Strictly follow locked takeoff inertia; ignore A/D, Arrow, and touch strafe controls in midair
+      this.playerVelX = this.airborneVelX;
+      this.playerX = THREE.MathUtils.clamp(
+        this.playerX + this.airborneVelX * dt,
+        -ROAD_HALF_X,
+        ROAD_HALF_X,
+      );
+      if (
+        (this.playerX <= -ROAD_HALF_X && this.airborneVelX < 0) ||
+        (this.playerX >= ROAD_HALF_X && this.airborneVelX > 0)
+      ) {
+        this.airborneVelX = 0;
+        this.playerVelX = 0;
+      }
+
       let g = JUMP_GRAVITY;
       if (
         Math.abs(this.playerVelY) < JUMP_APEX_VEL_THRESHOLD &&
@@ -870,6 +885,19 @@ export class BattleEngine {
         this.playerY = 0;
         this.playerVelY = 0;
         this.apexHangTimer = 0;
+        this.airborneVelX = 0;
+      }
+    } else {
+      this.playerX = THREE.MathUtils.clamp(
+        this.playerX + this.playerVelX * dt,
+        -ROAD_HALF_X,
+        ROAD_HALF_X,
+      );
+      if (
+        (this.playerX <= -ROAD_HALF_X && this.playerVelX < 0) ||
+        (this.playerX >= ROAD_HALF_X && this.playerVelX > 0)
+      ) {
+        this.playerVelX = 0;
       }
     }
 
@@ -881,9 +909,9 @@ export class BattleEngine {
 
     // Keep contact shadow glued to the stairway floor and shrink/soften naturally with jump height
     this.swordsman.shadow.position.y = (0.03 - this.playerY) / HERO_SCALE;
-    const shadowScale = Math.max(0.52, 1 - this.playerY * 0.16);
+    const shadowScale = Math.max(0.58, 1 - this.playerY * 0.22);
     this.swordsman.shadow.scale.setScalar(shadowScale);
-    this.swordsman.shadowMat.opacity = Math.max(0.2, 0.56 - this.playerY * 0.12);
+    this.swordsman.shadowMat.opacity = Math.max(0.24, 0.56 - this.playerY * 0.16);
 
     // Subtle body lean & robe/ponytail dynamics responding to strafing
     const lean = -this.playerVelX * 0.022;

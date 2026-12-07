@@ -808,10 +808,10 @@ export function getEnemyOrbColor(stageId: number, isBoss = false): number {
 
 export const RESPEC_COST = 50; // 洞府洗髓重修消耗靈石
 
-export const JUMP_VEL_Y = 11.5; // 起跳初速度（units/s）
+export const JUMP_VEL_Y = 8.1; // 起跳初速度（units/s，最高約 1.17 單位，為原 11.5 之半高）
 export const JUMP_GRAVITY = 28.0; // 重力加速度（units/s²）
-export const JUMP_APEX_VEL_THRESHOLD = 1.8; // 滯空微停速度門檻
-export const JUMP_APEX_DURATION = 0.18; // 最高點半重力滯空上限（秒）
+export const JUMP_APEX_VEL_THRESHOLD = 1.2; // 滯空微停速度門檻
+export const JUMP_APEX_DURATION = 0.12; // 最高點半重力滯空上限（秒）
 export const JUMP_BUFFER_SEC = 0.1; // 落地前預輸入緩衝（秒）
 
 export const COMBO_STEP = 10; // 每 10 連擊提升一階暴擊率

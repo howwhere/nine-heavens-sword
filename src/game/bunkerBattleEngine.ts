@@ -425,6 +425,7 @@ export class BunkerBattleEngine {
 
   private playerX = 0;
   private playerVelX = 0;
+  private airborneVelX = 0;
   private playerY = 0;
   private playerVelY = 0;
   private apexHangTimer = 0;
@@ -1073,39 +1074,53 @@ export class BunkerBattleEngine {
   }
 
   private updatePlayer(dt: number): void {
-    const input =
-      (this.moveRight || this.touchRight ? 1 : 0) -
-      (this.moveLeft || this.touchLeft ? 1 : 0);
-    const maxSpeed = 12.6;
-    const targetVel = input * maxSpeed;
-    this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12.5, dt);
-    this.playerX = THREE.MathUtils.clamp(
-      this.playerX + this.playerVelX * dt,
-      -BUNKER_PLAYER_HALF_X,
-      BUNKER_PLAYER_HALF_X,
-    );
-    if (
-      (this.playerX <= -BUNKER_PLAYER_HALF_X && this.playerVelX < 0) ||
-      (this.playerX >= BUNKER_PLAYER_HALF_X && this.playerVelX > 0)
-    ) {
-      this.playerVelX = 0;
-    }
+    // Ground-only aerial jump with 0.1s pre-input buffer & 0.12s apex half-gravity hang-time.
+    // Horizontal velocity is locked at takeoff (parabolic inertia); left/right inputs are ignored while airborne.
+    const wasGrounded = this.playerY === 0 && this.playerVelY === 0;
 
-    // Ground-only aerial jump with 0.1s pre-input buffer & 0.18s apex half-gravity hang-time
     if (this.jumpBufferTimer > 0) {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
-    if (this.jumpBufferTimer > 0 && this.playerY <= 0.001 && this.playerVelY <= 0) {
-      this.jumpBufferTimer = 0;
-      this.playerY = 0;
-      this.playerVelY = JUMP_VEL_Y;
-      this.apexHangTimer = 0;
-      soundEngine.playJump();
-      _v1.set(this.playerX, 0.08, PLAYER_Z);
-      this.spawnGroundWindRing(_v1, 3.2, 0xa8f0f6);
+
+    if (wasGrounded) {
+      const input =
+        (this.moveRight || this.touchRight ? 1 : 0) -
+        (this.moveLeft || this.touchLeft ? 1 : 0);
+      const maxSpeed = 12.6;
+      const targetVel = input * maxSpeed;
+      this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12.5, dt);
+      if (input === 0 && Math.abs(this.playerVelX) < 0.12) {
+        this.playerVelX = 0;
+      }
+
+      if (this.jumpBufferTimer > 0) {
+        this.jumpBufferTimer = 0;
+        this.playerY = 0;
+        this.playerVelY = JUMP_VEL_Y;
+        this.apexHangTimer = 0;
+        this.airborneVelX = this.playerVelX;
+        soundEngine.playJump();
+        _v1.set(this.playerX, 0.08, PLAYER_Z);
+        this.spawnGroundWindRing(_v1, 3.2, 0xa8f0f6);
+      }
     }
 
     if (this.playerY > 0 || this.playerVelY > 0) {
+      // Strictly follow locked takeoff inertia; ignore A/D, Arrow, and touch strafe controls in midair
+      this.playerVelX = this.airborneVelX;
+      this.playerX = THREE.MathUtils.clamp(
+        this.playerX + this.airborneVelX * dt,
+        -BUNKER_PLAYER_HALF_X,
+        BUNKER_PLAYER_HALF_X,
+      );
+      if (
+        (this.playerX <= -BUNKER_PLAYER_HALF_X && this.airborneVelX < 0) ||
+        (this.playerX >= BUNKER_PLAYER_HALF_X && this.airborneVelX > 0)
+      ) {
+        this.airborneVelX = 0;
+        this.playerVelX = 0;
+      }
+
       let g = JUMP_GRAVITY;
       if (
         Math.abs(this.playerVelY) < JUMP_APEX_VEL_THRESHOLD &&
@@ -1120,6 +1135,19 @@ export class BunkerBattleEngine {
         this.playerY = 0;
         this.playerVelY = 0;
         this.apexHangTimer = 0;
+        this.airborneVelX = 0;
+      }
+    } else {
+      this.playerX = THREE.MathUtils.clamp(
+        this.playerX + this.playerVelX * dt,
+        -BUNKER_PLAYER_HALF_X,
+        BUNKER_PLAYER_HALF_X,
+      );
+      if (
+        (this.playerX <= -BUNKER_PLAYER_HALF_X && this.playerVelX < 0) ||
+        (this.playerX >= BUNKER_PLAYER_HALF_X && this.playerVelX > 0)
+      ) {
+        this.playerVelX = 0;
       }
     }
 
@@ -1127,9 +1155,9 @@ export class BunkerBattleEngine {
 
     // Keep ground shadow glued on y = 0.03 and shrink/soften naturally with jump height
     this.swordsman.shadow.position.y = (0.03 - this.playerY) / HERO_SCALE;
-    const shadowScale = Math.max(0.52, 1 - this.playerY * 0.16);
+    const shadowScale = Math.max(0.58, 1 - this.playerY * 0.22);
     this.swordsman.shadow.scale.setScalar(shadowScale);
-    this.swordsman.shadowMat.opacity = Math.max(0.2, 0.56 - this.playerY * 0.12);
+    this.swordsman.shadowMat.opacity = Math.max(0.24, 0.56 - this.playerY * 0.16);
 
     const lean = -this.playerVelX * 0.02;
     this.swordsman.body.rotation.z = THREE.MathUtils.damp(
@@ -1275,7 +1303,7 @@ export class BunkerBattleEngine {
           aimedCover.id === e.coverId &&
           (e.state === 'peek_out' || e.state === 'peek_return');
         const shootingOverLowCover =
-          this.playerY > 0.85 &&
+          this.playerY > 0.55 &&
           aimedCover.spec.y <= 0.1 &&
           aimedCover.spec.height <= 2.65;
         if (!inWindow && !peekingOverOwn && !shootingOverLowCover) {
@@ -2524,7 +2552,7 @@ export class BunkerBattleEngine {
 
           // Aerial jump high-ground shot passing over top quarter of a low barrel/fence
           if (
-            this.playerY > 0.85 &&
+            this.playerY > 0.55 &&
             h.cover.spec.y <= 0.1 &&
             h.cover.spec.height <= 2.65 &&
             p.targetId !== null &&
@@ -2569,7 +2597,7 @@ export class BunkerBattleEngine {
             const c = this.covers[h.enemy.coverId];
             if (c && !c.destroyed) {
               const jumpedOverLow =
-                this.playerY > 0.85 && c.spec.y <= 0.1 && c.spec.height <= 2.65;
+                this.playerY > 0.55 && c.spec.y <= 0.1 && c.spec.height <= 2.65;
               if (!jumpedOverLow) {
                 _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
                 const shieldedX =
