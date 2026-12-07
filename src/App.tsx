@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { STAGES, type GameState } from './data/stages';
+import { STAGES, type GameMode, type GameState } from './data/stages';
 import {
   applyExpGain,
   computeDerivedStats,
@@ -12,6 +12,7 @@ import {
   type WeaponId,
 } from './data/rpg';
 import { ScrollMap } from './components/ScrollMap';
+import { BunkerStageMenu } from './components/BunkerStageMenu';
 import { BattleView, type LevelUpNotice } from './components/BattleView';
 import { CharacterHub, type LastClearReward } from './components/CharacterHub';
 import { TransferModal } from './components/TransferModal';
@@ -47,8 +48,12 @@ export default function App() {
   saveDataRef.current = saveData;
 
   const [gameState, setGameState] = useState<GameState>('MAP_SCREEN');
+  const [activeMode, setActiveMode] = useState<GameMode>('tower');
   const [selectedStage, setSelectedStage] = useState<number>(
     () => saveData.unlockedStage,
+  );
+  const [selectedBunkerStage, setSelectedBunkerStage] = useState<number>(
+    () => saveData.bunkerUnlockedStage,
   );
   const [activeBattleStageId, setActiveBattleStageId] = useState<number>(
     () => saveData.unlockedStage,
@@ -111,6 +116,7 @@ export default function App() {
       setAscendFromStage(null);
       setPendingAscendFrom(null);
       setLastClearReward(null);
+      setActiveMode('tower');
       setSelectedStage(stageId);
       setActiveBattleStageId(stageId);
       setBattleLoadout(buildBattleLoadout(saveDataRef.current));
@@ -121,11 +127,40 @@ export default function App() {
     [cancelClearTimer],
   );
 
+  const handleEnterBunkerStage = useCallback(
+    (stageId: number) => {
+      cancelClearTimer();
+      battleLevelsGainedRef.current = 0;
+      setLevelUpNotice(null);
+      setAscendFromStage(null);
+      setPendingAscendFrom(null);
+      setLastClearReward(null);
+      setActiveMode('bunker');
+      setSelectedBunkerStage(stageId);
+      setActiveBattleStageId(stageId);
+      setBattleLoadout(buildBattleLoadout(saveDataRef.current));
+      setBattleKey((k) => k + 1);
+      setGameState('BATTLE_SCREEN');
+      soundEngine.playSwordSlash();
+    },
+    [cancelClearTimer],
+  );
+
+  const handleOpenBunkerMenu = useCallback(() => {
+    cancelClearTimer();
+    setAscendFromStage(null);
+    setPendingAscendFrom(null);
+    setLastClearReward(null);
+    setActiveMode('bunker');
+    setGameState('BUNKER_MENU');
+  }, [cancelClearTimer]);
+
   const handleReturnMap = useCallback(() => {
     cancelClearTimer();
     setAscendFromStage(null);
     setPendingAscendFrom(null);
     setLastClearReward(null);
+    setActiveMode('tower');
     setGameState('MAP_SCREEN');
   }, [cancelClearTimer]);
 
@@ -141,12 +176,19 @@ export default function App() {
     const from = pendingAscendFrom;
     setPendingAscendFrom(null);
     setLastClearReward(null);
+    if (activeMode === 'bunker') {
+      if (from !== null && from < STAGES.length) {
+        setSelectedBunkerStage(from + 1);
+      }
+      setGameState('BUNKER_MENU');
+      return;
+    }
     if (from !== null && from < STAGES.length) {
       setAscendFromStage(from);
       setSelectedStage(from + 1);
     }
     setGameState('MAP_SCREEN');
-  }, [cancelClearTimer, pendingAscendFrom]);
+  }, [activeMode, cancelClearTimer, pendingAscendFrom]);
 
   const handleRetryStage = useCallback(() => {
     cancelClearTimer();
@@ -211,8 +253,22 @@ export default function App() {
       const stageId = activeBattleStageId;
       const stageInfo = STAGES.find((s) => s.id === stageId) ?? STAGES[0];
       const isFinalStage = stageId >= STAGES.length;
+      const modeSnapshot = activeMode;
 
       setSaveData((prev) => {
+        if (modeSnapshot === 'bunker') {
+          const cleared = new Set(prev.bunkerClearedStages);
+          cleared.add(stageId);
+          return {
+            ...prev,
+            totalSlain: prev.totalSlain + result.killed,
+            spiritStones: prev.spiritStones + result.stonesEarned,
+            bunkerClearedStages: Array.from(cleared).sort((a, b) => a - b),
+            bunkerUnlockedStage: isFinalStage
+              ? prev.bunkerUnlockedStage
+              : Math.max(prev.bunkerUnlockedStage, stageId + 1),
+          };
+        }
         const cleared = new Set(prev.clearedStages);
         cleared.add(stageId);
         return {
@@ -232,7 +288,7 @@ export default function App() {
       window.setTimeout(() => soundEngine.playClearBell(isFinalStage), 120);
 
       // Hold the seal stamp for 2000ms:
-      // Stages 1–8 -> enter CHARACTER_HUB (洞府整備); Stage 9 -> ALL_CLEAR scroll
+      // Stages 1–8 -> enter shared CHARACTER_HUB (洞府整備); Stage 9 -> ALL_CLEAR scroll
       clearTimerRef.current = window.setTimeout(() => {
         clearTimerRef.current = null;
         if (isFinalStage) {
@@ -246,12 +302,16 @@ export default function App() {
             levelsGained: battleLevelsGainedRef.current,
           });
           setPendingAscendFrom(stageId);
-          setSelectedStage(stageId + 1);
+          if (modeSnapshot === 'bunker') {
+            setSelectedBunkerStage(stageId + 1);
+          } else {
+            setSelectedStage(stageId + 1);
+          }
           setGameState('CHARACTER_HUB');
         }
       }, 2000);
     },
-    [activeBattleStageId, cancelClearTimer],
+    [activeBattleStageId, activeMode, cancelClearTimer],
   );
 
   const handleGameOver = useCallback(
@@ -270,9 +330,18 @@ export default function App() {
     setAscendFromStage(null);
   }, []);
 
-  /** NG+ 「重頭再戰」：僅重置關卡進度，完整保留等級、屬性、靈石、裝備與丹藥 */
+  /** NG+ 「重頭再戰」：僅重置當前模式關卡進度，完整保留等級、屬性、靈石、裝備與丹藥 */
   const handleRestartStagesOnly = useCallback(() => {
     cancelClearTimer();
+    if (activeMode === 'bunker') {
+      setSaveData((prev) => saveManager.resetBunkerStagesOnly(prev));
+      setSelectedBunkerStage(1);
+      setActiveBattleStageId(1);
+      setPendingAscendFrom(null);
+      setLastClearReward(null);
+      setGameState('BUNKER_MENU');
+      return;
+    }
     setSaveData((prev) => saveManager.resetStagesOnly(prev));
     setSelectedStage(1);
     setActiveBattleStageId(1);
@@ -280,6 +349,13 @@ export default function App() {
     setPendingAscendFrom(null);
     setLastClearReward(null);
     setGameState('MAP_SCREEN');
+  }, [activeMode, cancelClearTimer]);
+
+  /** 秘境選單內「重戰秘境九重」：僅重置秘境伏魔關卡進度 */
+  const handleResetBunkerStages = useCallback(() => {
+    cancelClearTimer();
+    setSaveData((prev) => saveManager.resetBunkerStagesOnly(prev));
+    setSelectedBunkerStage(1);
   }, [cancelClearTimer]);
 
   /** 獨立「徹底洗髓」：清空全部存檔回到 Lv.1 初始狀態 */
@@ -287,7 +363,9 @@ export default function App() {
     cancelClearTimer();
     const fresh = saveManager.hardReset();
     setSaveData(fresh);
+    setActiveMode('tower');
     setSelectedStage(1);
+    setSelectedBunkerStage(1);
     setActiveBattleStageId(1);
     setAscendFromStage(null);
     setPendingAscendFrom(null);
@@ -376,11 +454,14 @@ export default function App() {
     saveManager.save(imported);
     setSaveData(imported);
     setSelectedStage(imported.unlockedStage);
-    setActiveBattleStageId(imported.unlockedStage);
+    setSelectedBunkerStage(imported.bunkerUnlockedStage);
+    setActiveBattleStageId(
+      activeMode === 'bunker' ? imported.bunkerUnlockedStage : imported.unlockedStage,
+    );
     setAscendFromStage(null);
     setPendingAscendFrom(null);
     setLastClearReward(null);
-  }, [cancelClearTimer]);
+  }, [activeMode, cancelClearTimer]);
 
   const activeStage =
     STAGES.find((s) => s.id === activeBattleStageId) ?? STAGES[0];
@@ -396,10 +477,15 @@ export default function App() {
           playerLevel={saveData.level}
           spiritStones={saveData.spiritStones}
           statPoints={saveData.statPoints}
+          bunkerClearedCount={saveData.bunkerClearedStages.length}
           onAscendComplete={handleAscendComplete}
           onSelectStage={setSelectedStage}
           onEnterStage={handleEnterStage}
-          onOpenHub={handleOpenHubFromMap}
+          onOpenBunkerMenu={handleOpenBunkerMenu}
+          onOpenHub={() => {
+            setActiveMode('tower');
+            handleOpenHubFromMap();
+          }}
           onOpenTransfer={() => setTransferOpen(true)}
           isMuted={isMuted}
           onToggleMute={handleToggleMute}
@@ -407,17 +493,42 @@ export default function App() {
         />
       )}
 
+      {gameState === 'BUNKER_MENU' && (
+        <BunkerStageMenu
+          saveData={saveData}
+          selectedBunkerStage={selectedBunkerStage}
+          isMuted={isMuted}
+          onToggleMute={handleToggleMute}
+          onSelectBunkerStage={setSelectedBunkerStage}
+          onEnterBunkerStage={handleEnterBunkerStage}
+          onOpenHub={() => {
+            setActiveMode('bunker');
+            handleOpenHubFromMap();
+          }}
+          onOpenTransfer={() => setTransferOpen(true)}
+          onReturnTowerMap={handleReturnMap}
+          onResetBunkerStages={handleResetBunkerStages}
+        />
+      )}
+
       {gameState === 'CHARACTER_HUB' && (
         <CharacterHub
           saveData={saveData}
-          selectedStage={selectedStage}
+          activeMode={activeMode}
+          selectedStage={
+            activeMode === 'bunker' ? selectedBunkerStage : selectedStage
+          }
           pendingAscendFrom={pendingAscendFrom}
           lastClearReward={lastClearReward}
           isMuted={isMuted}
           onToggleMute={handleToggleMute}
           onContinueAscend={handleContinueAscend}
-          onReturnMap={handleReturnMap}
-          onEnterStage={handleEnterStage}
+          onReturnMap={
+            activeMode === 'bunker' ? handleOpenBunkerMenu : handleReturnMap
+          }
+          onEnterStage={
+            activeMode === 'bunker' ? handleEnterBunkerStage : handleEnterStage
+          }
           onAllocateStat={handleAllocateStat}
           onEquipWeapon={handleEquipWeapon}
           onEquipArmor={handleEquipArmor}
@@ -434,15 +545,19 @@ export default function App() {
         gameState === 'GAME_OVER' ||
         gameState === 'ALL_CLEAR') && (
         <BattleView
+          mode={activeMode}
           stage={activeStage}
           battleKey={battleKey}
           gameState={gameState}
           loadout={battleLoadout}
+          hpPoints={saveData.hpPoints}
+          spiritPoints={saveData.spiritPoints}
           playerLevel={saveData.level}
           levelUpNotice={levelUpNotice}
           isMuted={isMuted}
           onToggleMute={handleToggleMute}
           onReturnMap={handleReturnMap}
+          onReturnBunkerMenu={handleOpenBunkerMenu}
           onOpenHub={handleOpenHubFromMap}
           onStageClear={handleStageClear}
           onGameOver={handleGameOver}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Backpack, Download, KeyRound, Volume2, VolumeX } from 'lucide-react';
+import { Backpack, Download, KeyRound, Shield, Volume2, VolumeX } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
   IS_OFFLINE_BUILD,
@@ -33,9 +33,11 @@ interface ScrollMapProps {
   playerLevel: number;
   spiritStones: number;
   statPoints: number;
+  bunkerClearedCount: number;
   onAscendComplete: () => void;
   onSelectStage: (stageId: number) => void;
   onEnterStage: (stageId: number) => void;
+  onOpenBunkerMenu: () => void;
   onOpenHub: () => void;
   onOpenTransfer: () => void;
   isMuted: boolean;
@@ -56,9 +58,11 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   playerLevel,
   spiritStones,
   statPoints,
+  bunkerClearedCount,
   onAscendComplete,
   onSelectStage,
   onEnterStage,
+  onOpenBunkerMenu,
   onOpenHub,
   onOpenTransfer,
   isMuted,
@@ -434,6 +438,20 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
               <button
                 type="button"
                 disabled={isAscending}
+                onClick={onOpenBunkerMenu}
+                className="w-full vermilion-brush-btn px-3.5 py-2.5 text-[12.5px] font-bold tracking-[0.12em] flex items-center justify-between disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-[#fde2a0] shrink-0" />
+                  <span>秘境伏魔｜掩體破陣</span>
+                </span>
+                <span className="text-[10.5px] text-[#fdecc8]/90 tabular-nums">
+                  {bunkerClearedCount}/9
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isAscending}
                 onClick={onOpenHub}
                 className="w-full ink-brush-btn px-3.5 py-2 text-[13px] font-bold tracking-[0.16em] flex items-center justify-between disabled:opacity-45 cursor-pointer whitespace-nowrap"
               >
@@ -558,6 +576,17 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={isAscending}
+            onClick={onOpenBunkerMenu}
+            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#A83226] border border-[#f2d79c]/70 hover:bg-[#be3b2e] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            title="秘境伏魔｜掩體破陣"
+          >
+            <Shield className="w-3.5 h-3.5 text-[#fde2a0]" />
+            <span className="hidden sm:inline">秘境伏魔｜掩體破陣</span>
+            <span className="sm:hidden">秘境伏魔</span>
+          </button>
           <button
             type="button"
             disabled={isAscending}

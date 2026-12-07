@@ -1,20 +1,34 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
-import type { GameState, StageConfig } from '../data/stages';
+import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
+  BUNKER_COVER_COUNT,
+  BUNKER_TOTAL_ENEMIES,
+  BUNKER_TOTAL_WAVES,
   FURY_BUFF_DURATION,
+  getBunkerBossHp,
+  getBunkerCoverHp,
+  getBunkerEnemyAttack,
+  getBunkerEnemyHp,
   getStageBossHp,
   type HealPotionId,
   type PotionId,
 } from '../data/rpg';
 import {
   BattleEngine,
+  type BattleEngineCallbacks,
   type BattleHudSnapshot,
   type BattlePlayerLoadout,
   type CrosshairTelemetry,
   type FloatingDamageEvent,
   type StageClearResult,
 } from '../game/battleEngine';
+import {
+  BunkerBattleEngine,
+  type BunkerHudMeta,
+} from '../game/bunkerBattleEngine';
+
+type ActiveEngineInstance = BattleEngine | BunkerBattleEngine;
 
 export interface LevelUpNotice {
   level: number;
@@ -23,15 +37,19 @@ export interface LevelUpNotice {
 }
 
 interface BattleViewProps {
+  mode?: GameMode;
   stage: StageConfig;
   battleKey: number;
   gameState: GameState;
   loadout: BattlePlayerLoadout;
+  hpPoints?: number;
+  spiritPoints?: number;
   playerLevel: number;
   levelUpNotice: LevelUpNotice | null;
   isMuted: boolean;
   onToggleMute: () => void;
   onReturnMap: () => void;
+  onReturnBunkerMenu?: () => void;
   onOpenHub: () => void;
   onStageClear: (result: StageClearResult) => void;
   onGameOver: (killed: number, total: number) => void;
@@ -50,15 +68,19 @@ interface ActiveFloatingText extends FloatingDamageEvent {
 const FLOAT_LIFE_MS = 650;
 
 export const BattleView: React.FC<BattleViewProps> = ({
+  mode = 'tower',
   stage,
   battleKey,
   gameState,
   loadout,
+  hpPoints = 0,
+  spiritPoints = 0,
   playerLevel,
   levelUpNotice,
   isMuted,
   onToggleMute,
   onReturnMap,
+  onReturnBunkerMenu,
   onOpenHub,
   onStageClear,
   onGameOver,
@@ -68,10 +90,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
   onRestartAll,
   totalSlainAllStages,
 }) => {
+  const isBunker = mode === 'bunker';
   const mountRef = useRef<HTMLDivElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const heroHpBarRef = useRef<HTMLDivElement | null>(null);
-  const engineRef = useRef<BattleEngine | null>(null);
+  const engineRef = useRef<ActiveEngineInstance | null>(null);
   const floatingTextsRef = useRef<ActiveFloatingText[]>([]);
 
   const callbacksRef = useRef({
@@ -89,18 +112,25 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
   const loadoutRef = useRef(loadout);
   loadoutRef.current = loadout;
+  const statPtsRef = useRef({ hpPoints, spiritPoints });
+  statPtsRef.current = { hpPoints, spiritPoints };
+
+  const initialTotal = isBunker ? BUNKER_TOTAL_ENEMIES : stage.totalEnemies;
+  const initialBossMaxHp = isBunker
+    ? getBunkerBossHp(spiritPoints)
+    : getStageBossHp(stage.id);
 
   const [hud, setHud] = useState<BattleHudSnapshot>({
     hp: loadout.maxHp,
     maxHp: loadout.maxHp,
-    remaining: stage.totalEnemies,
+    remaining: initialTotal,
     killed: 0,
     breached: 0,
-    total: stage.totalEnemies,
+    total: initialTotal,
     bossActive: false,
     bossName: stage.bossName ?? '九天魔尊',
-    bossHp: getStageBossHp(stage.id),
-    bossMaxHp: getStageBossHp(stage.id),
+    bossHp: initialBossMaxHp,
+    bossMaxHp: initialBossMaxHp,
     furyTimer: 0,
     furyDuration: FURY_BUFF_DURATION,
     stonesEarned: 0,
@@ -110,6 +140,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
     qiWidthLevel: loadout.qiWidthLevel,
     effectiveAttack: loadout.attack,
   });
+
+  const [bunkerMeta, setBunkerMeta] = useState<BunkerHudMeta | null>(() =>
+    isBunker
+      ? {
+          waveCurrent: 1,
+          waveTotal: BUNKER_TOTAL_WAVES,
+          nextWaveSec: 5,
+          coversAlive: BUNKER_COVER_COUNT,
+          coversTotal: BUNKER_COVER_COUNT,
+          enemyHp: getBunkerEnemyHp(stage.id, spiritPoints),
+          enemyAtk: getBunkerEnemyAttack(hpPoints),
+          coverHp: getBunkerCoverHp(stage.id, spiritPoints),
+        }
+      : null,
+  );
 
   const [damageFlashKey, setDamageFlashKey] = useState(0);
   const [bossBannerName, setBossBannerName] = useState<string | null>(null);
@@ -269,20 +314,26 @@ export const BattleView: React.FC<BattleViewProps> = ({
     if (!mount || !hudCanvas) return;
 
     const snapLoadout = loadoutRef.current;
+    const snapStats = statPtsRef.current;
+    const totalCount = isBunker ? BUNKER_TOTAL_ENEMIES : stage.totalEnemies;
+    const bossMax = isBunker
+      ? getBunkerBossHp(snapStats.spiritPoints)
+      : getStageBossHp(stage.id);
+
     floatingTextsRef.current = [];
     setContextLost(false);
     setBossBannerName(null);
     setHud({
       hp: snapLoadout.maxHp,
       maxHp: snapLoadout.maxHp,
-      remaining: stage.totalEnemies,
+      remaining: totalCount,
       killed: 0,
       breached: 0,
-      total: stage.totalEnemies,
+      total: totalCount,
       bossActive: false,
       bossName: stage.bossName ?? '九天魔尊',
-      bossHp: getStageBossHp(stage.id),
-      bossMaxHp: getStageBossHp(stage.id),
+      bossHp: bossMax,
+      bossMaxHp: bossMax,
       furyTimer: 0,
       furyDuration: FURY_BUFF_DURATION,
       stonesEarned: 0,
@@ -292,6 +343,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
       qiWidthLevel: snapLoadout.qiWidthLevel,
       effectiveAttack: snapLoadout.attack,
     });
+    if (!isBunker) {
+      setBunkerMeta(null);
+    }
 
     const syncHudCanvasSize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -307,7 +361,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
     crosshairRef.current.x = mount.clientWidth * 0.5;
     crosshairRef.current.y = mount.clientHeight * 0.42;
 
-    const engine = new BattleEngine(mount, stage, snapLoadout, {
+    const engineCallbacks: BattleEngineCallbacks = {
       onHudUpdate: (snap) => setHud(snap),
       onPlayerDamage: () => setDamageFlashKey((k) => k + 1),
       onBossAppear: (name) => {
@@ -360,7 +414,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
           );
         }
       },
-    });
+    };
+
+    const engine: ActiveEngineInstance = isBunker
+      ? new BunkerBattleEngine(mount, stage, snapLoadout, engineCallbacks, {
+          hpPoints: snapStats.hpPoints,
+          spiritPoints: snapStats.spiritPoints,
+          onBunkerMeta: (meta) => setBunkerMeta(meta),
+        })
+      : new BattleEngine(mount, stage, snapLoadout, engineCallbacks);
     engineRef.current = engine;
 
     return () => {
@@ -368,7 +430,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       engine.dispose();
       engineRef.current = null;
     };
-  }, [stage, battleKey]);
+  }, [stage, battleKey, isBunker]);
 
   const isPlaying = gameState === 'BATTLE_SCREEN';
   const darkSky = stage.isDarkSky;
@@ -508,6 +570,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
             />
           </svg>
 
+          {/* Compact Bunker Wave & Cover Status Line */}
+          {isBunker && bunkerMeta && (
+            <div
+              className={`mt-1 text-[11px] sm:text-xs font-bold tracking-[0.14em] tabular-nums whitespace-nowrap ${
+                darkSky ? 'text-[#f2dfb8]' : 'text-[#332a20]'
+              } ${textShadowClass}`}
+            >
+              第 {bunkerMeta.waveCurrent} / {bunkerMeta.waveTotal} 波
+              {bunkerMeta.nextWaveSec > 0
+                ? `（${bunkerMeta.nextWaveSec}s 後增援）`
+                : '（全波次進場）'}
+              　·　掩體 {bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
+            </div>
+          )}
+
           {/* Boss HP Bar (Stage 9「九天魔尊」) */}
           {hud.bossActive && (
             <div className="mt-3 w-[min(72vw,420px)] flex flex-col items-center">
@@ -516,7 +593,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   {hud.bossName}
                 </span>
                 <span className="tabular-nums">
-                  {hud.bossHp} / {hud.bossMaxHp}
+                  {hud.bossHp.toLocaleString()} / {hud.bossMaxHp.toLocaleString()}
                 </span>
               </div>
               <div className="w-full h-3.5 bg-[#050505] border border-[#e8bc52]/85 p-[1.5px] shadow-lg">
@@ -545,18 +622,20 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   darkSky ? 'text-[#e8d5ac]' : 'text-[#3c3329]'
                 } ${textShadowClass}`}
               >
-                第 {stage.id} 層 · {stage.realm}
+                {isBunker
+                  ? `秘境伏魔 · 第 ${stage.id} 關 · ${stage.realm}`
+                  : `第 ${stage.id} 層 · ${stage.realm}`}
               </div>
             </div>
             {/* Authentic tiny vertical vermilion seal stamp */}
             <div className="w-7 h-11 bg-[#A83226] border border-[#f5dfa9]/55 flex items-center justify-center shadow shrink-0">
               <span className="writing-vertical text-[11px] font-bold tracking-[0.14em] text-[#f9ecd0]">
-                {stage.realm}
+                {isBunker ? '秘境' : stage.realm}
               </span>
             </div>
           </div>
 
-          <div className="pointer-events-auto cursor-auto flex items-center gap-2">
+          <div className="pointer-events-auto cursor-auto flex flex-wrap justify-end items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onToggleMute}
@@ -570,12 +649,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
               )}
               <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
             </button>
+            {isBunker && onReturnBunkerMenu && (
+              <button
+                type="button"
+                onClick={onReturnBunkerMenu}
+                className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/88 text-[#f2e2be] border border-[#e8bc52]/45 hover:border-[#e8bc52] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                秘境選單
+              </button>
+            )}
             <button
               type="button"
               onClick={onReturnMap}
               className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/88 text-[#f2e2be] border border-[#e8bc52]/45 hover:border-[#e8bc52] transition-colors cursor-pointer whitespace-nowrap"
             >
-              返回九天圖
+              {isBunker ? '返回九天登仙' : '返回九天圖'}
             </button>
           </div>
         </div>
@@ -806,7 +894,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
               獲得靈石 +{hud.stonesEarned}　｜　經驗 +{hud.expEarned}
             </div>
             <div className="text-xs text-[#e0cca3] mt-1 tracking-[0.2em]">
-              第 {stage.id} 層・{stage.name} 已平　|　斬殺 {hud.killed} / {hud.total}　|　
+              {isBunker
+                ? `秘境第 ${stage.id} 關・${stage.name} 已破`
+                : `第 ${stage.id} 層・${stage.name} 已平`}
+              　|　斬殺 {hud.killed} / {hud.total}　|　
               {stage.id < 9 ? '即將進入洞府整備' : '功德圓滿'}
             </div>
           </div>
@@ -818,7 +909,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
         <div className="fixed inset-0 z-40 bg-[#120e0b]/74 flex items-center justify-center p-6 cursor-auto">
           <div className="animate-scroll-unfurl parchment-panel max-w-md w-full px-8 py-9 text-center">
             <div className="text-xs tracking-[0.28em] text-[#A83226] font-bold">
-              第 {stage.id} 層 · {stage.realm} · {stage.name}
+              {isBunker
+                ? `秘境伏魔 · 第 ${stage.id} 關 · ${stage.realm} · ${stage.name}`
+                : `第 ${stage.id} 層 · ${stage.realm} · ${stage.name}`}
             </div>
             <h2 className="font-brush text-[58px] leading-tight text-[#1E1B18] tracking-[0.18em] mt-2">
               真氣耗盡
@@ -842,36 +935,50 @@ export const BattleView: React.FC<BattleViewProps> = ({
               >
                 洞府整備
               </button>
-              <button
-                type="button"
-                onClick={onReturnMap}
-                className="px-4 py-2.5 text-sm font-semibold text-[#3a3126] border border-[#4A443D]/45 hover:border-[#1E1B18] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                返回九天圖
-              </button>
+              {isBunker && onReturnBunkerMenu ? (
+                <button
+                  type="button"
+                  onClick={onReturnBunkerMenu}
+                  className="px-4 py-2.5 text-sm font-semibold text-[#3a3126] border border-[#4A443D]/45 hover:border-[#1E1B18] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  返回秘境選單
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onReturnMap}
+                  className="px-4 py-2.5 text-sm font-semibold text-[#3a3126] border border-[#4A443D]/45 hover:border-[#1E1B18] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  返回九天圖
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* ALL_CLEAR OVERLAY — Stage 9 Cleared 「飛升九重天・全破」 */}
+      {/* ALL_CLEAR OVERLAY — Stage 9 Cleared */}
       {gameState === 'ALL_CLEAR' && (
         <div className="fixed inset-0 z-40 bg-[#0d0a08]/78 flex items-center justify-center p-6 cursor-auto">
           <div className="animate-scroll-unfurl parchment-panel max-w-lg w-full px-9 py-10 text-center">
             <div className="mx-auto w-14 h-14 bg-[#A83226] border-2 border-[#f4dfba] flex items-center justify-center shadow-lg mb-4 -rotate-3">
               <span className="font-brush text-2xl text-[#fbf0d8] leading-none">
-                飛升
+                {isBunker ? '破陣' : '飛升'}
               </span>
             </div>
             <div className="text-xs font-bold tracking-[0.3em] text-[#8a5d1c]">
-              三界九地之圖 ・ 功德圓滿
+              {isBunker
+                ? '秘境伏魔・掩體破陣・功德圓滿'
+                : '三界九地之圖 ・ 功德圓滿'}
             </div>
             <h2 className="font-brush text-[48px] sm:text-[54px] leading-tight text-[#1E1B18] tracking-[0.14em] mt-2">
-              飛升九重天・全破
+              {isBunker ? '秘境九重・伏魔全破' : '飛升九重天・全破'}
             </h2>
             <div className="w-32 h-[2px] bg-[#A83226]/65 mx-auto my-4" />
             <p className="text-[15px] text-[#3a3126] leading-relaxed">
-              九天魔尊伏誅，妖氛盡散。劍修沿寶塔中軸踏破人、靈、仙三界九重樓閣，證道無色界巔！
+              {isBunker
+                ? '二百六十九妖與九天魔尊盡數伏誅，九重秘境掩體大陣全數踏破，劍道修為登峰造極！'
+                : '九天魔尊伏誅，妖氛盡散。劍修沿寶塔中軸踏破人、靈、仙三界九重樓閣，證道無色界巔！'}
             </p>
             <div className="mt-5 pt-4 border-t border-[#4A443D]/25 flex items-center justify-center gap-6 sm:gap-8 text-sm text-[#2b231a] tabular-nums">
               <div>
@@ -880,8 +987,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
               </div>
               <div className="h-8 w-px bg-[#4A443D]/25" />
               <div>
-                <div className="text-xs text-[#6a5a44]">通關層數</div>
-                <div className="font-bold text-lg mt-0.5">9 / 9 層</div>
+                <div className="text-xs text-[#6a5a44]">
+                  {isBunker ? '破陣關數' : '通關層數'}
+                </div>
+                <div className="font-bold text-lg mt-0.5">
+                  {isBunker ? '9 / 9 關' : '9 / 9 層'}
+                </div>
               </div>
               <div className="h-8 w-px bg-[#4A443D]/25" />
               <div>
@@ -890,7 +1001,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
               </div>
             </div>
             <p className="mt-4 text-xs text-[#6b5638]">
-              「重頭再戰」將僅重置關卡至第 1 層，完整保留等級、屬性、靈石、裝備與丹藥。
+              {isBunker
+                ? '「重頭再戰」將僅重置秘境伏魔關卡至第 1 關，完整保留九天登仙進度與全部修為、靈石、裝備與丹藥。'
+                : '「重頭再戰」將僅重置關卡至第 1 層，完整保留等級、屬性、靈石、裝備與丹藥。'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3.5">
               <button
@@ -900,12 +1013,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
               >
                 重頭再戰
               </button>
+              {isBunker && onReturnBunkerMenu && (
+                <button
+                  type="button"
+                  onClick={onReturnBunkerMenu}
+                  className="ink-brush-btn px-5 py-3 text-sm font-semibold tracking-[0.14em] cursor-pointer whitespace-nowrap"
+                >
+                  秘境選單
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onReturnMap}
                 className="ink-brush-btn px-6 py-3 text-sm font-semibold tracking-[0.16em] cursor-pointer whitespace-nowrap"
               >
-                覽九天全卷
+                {isBunker ? '返回九天登仙' : '覽九天全卷'}
               </button>
             </div>
           </div>

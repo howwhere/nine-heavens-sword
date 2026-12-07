@@ -450,6 +450,72 @@ class SoundEngine {
       osc.stop(t + 0.28);
     });
   }
+
+  /** 掩體受擊石屑敲擊聲／碎裂崩塌聲 */
+  public playCoverHit(shattered = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    if (shattered) {
+      // Low stone collapse boom + crisp gravel cascade
+      const boom = ctx.createOscillator();
+      boom.type = 'triangle';
+      boom.frequency.setValueAtTime(128, now);
+      boom.frequency.exponentialRampToValueAtTime(34, now + 0.34);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.24, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      boom.connect(bg);
+      bg.connect(ctx.destination);
+      boom.start(now);
+      boom.stop(now + 0.38);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(680, now);
+      bp.frequency.exponentialRampToValueAtTime(220, now + 0.32);
+      bp.Q.setValueAtTime(0.9, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.22, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      noise.connect(bp);
+      bp.connect(ng);
+      ng.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.36);
+    } else {
+      // Crisp muted stone chip impact
+      const thud = ctx.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(210 + Math.random() * 55, now);
+      thud.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.11, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      thud.connect(tg);
+      tg.connect(ctx.destination);
+      thud.start(now);
+      thud.stop(now + 0.1);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(1350, now);
+      hp.Q.setValueAtTime(1.6, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.075, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      noise.connect(hp);
+      hp.connect(ng);
+      ng.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.07);
+    }
+  }
 }
 
 export const soundEngine = new SoundEngine();

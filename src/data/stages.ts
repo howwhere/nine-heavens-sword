@@ -18,8 +18,11 @@ export const CUSTOM_MAP_URL: string =
     ? __EMBEDDED_MAP_DATA_URL__
     : '/assets/aistudio/33___73ced14d.jpg';
 
+export type GameMode = 'tower' | 'bunker';
+
 export type GameState =
   | 'MAP_SCREEN'
+  | 'BUNKER_MENU'
   | 'CHARACTER_HUB'
   | 'BATTLE_SCREEN'
   | 'STAGE_CLEAR'

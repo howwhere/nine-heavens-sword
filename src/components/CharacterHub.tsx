@@ -31,7 +31,7 @@ import {
   type WeaponDef,
   type WeaponId,
 } from '../data/rpg';
-import { STAGES } from '../data/stages';
+import { STAGES, type GameMode } from '../data/stages';
 import {
   applySwordsmanEquipment,
   createSwordsman,
@@ -54,6 +54,7 @@ export interface LastClearReward {
 
 interface CharacterHubProps {
   saveData: SaveData;
+  activeMode?: GameMode;
   selectedStage: number;
   pendingAscendFrom: number | null;
   lastClearReward: LastClearReward | null;
@@ -400,6 +401,7 @@ const HeroPreview3D: React.FC<{ weapon: WeaponDef; armor: ArmorDef }> = ({
 
 export const CharacterHub: React.FC<CharacterHubProps> = ({
   saveData,
+  activeMode = 'tower',
   selectedStage,
   pendingAscendFrom,
   lastClearReward,
@@ -540,7 +542,9 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
               className="vermilion-brush-btn px-5 py-2 text-sm font-bold tracking-[0.16em] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <ArrowUp className="w-4 h-4" />
-              <span>繼續攀登下一重天</span>
+              <span>
+                {activeMode === 'bunker' ? '返回秘境選單' : '繼續攀登下一重天'}
+              </span>
             </button>
           ) : (
             <>
@@ -549,14 +553,16 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                 onClick={onReturnMap}
                 className="ink-brush-btn px-3.5 py-1.5 text-xs font-semibold tracking-[0.14em] cursor-pointer whitespace-nowrap"
               >
-                返回九天圖
+                {activeMode === 'bunker' ? '返回秘境選單' : '返回九天圖'}
               </button>
               <button
                 type="button"
                 onClick={() => onEnterStage(selectedStage)}
                 className="vermilion-brush-btn px-4 py-1.5 text-xs font-bold tracking-[0.14em] cursor-pointer whitespace-nowrap"
               >
-                進入第 {selectedStage} 關
+                {activeMode === 'bunker'
+                  ? `進入第 ${selectedStage} 秘境`
+                  : `進入第 ${selectedStage} 關`}
               </button>
             </>
           )}
@@ -567,7 +573,9 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
       {pendingAscendFrom !== null && lastClearReward && (
         <div className="shrink-0 bg-[#261c12] border-b border-[#e8bc52]/30 px-4 sm:px-8 py-2 flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-xs sm:text-[13px] text-[#f2dfb8] tracking-[0.12em] tabular-nums">
           <span className="text-[#e8bc52] font-bold">
-            第 {lastClearReward.stageId} 層・{lastClearReward.stageName} 斬妖成功
+            {activeMode === 'bunker'
+              ? `秘境伏魔・第 ${lastClearReward.stageId} 關・${lastClearReward.stageName} 破陣成功`
+              : `第 ${lastClearReward.stageId} 層・${lastClearReward.stageName} 斬妖成功`}
           </span>
           <span>
             獲得靈石 <strong className="text-[#ffd966]">+{lastClearReward.stonesEarned}</strong>
@@ -1317,11 +1325,13 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
             className="vermilion-brush-btn px-9 py-2.5 flex items-center gap-3 cursor-pointer whitespace-nowrap"
           >
             <span className="font-brush text-2xl leading-none tracking-[0.18em]">
-              繼續攀登下一重天
+              {activeMode === 'bunker' ? '返回秘境選單' : '繼續攀登下一重天'}
             </span>
             <span className="h-4 w-px bg-[#f4d48a]/45" aria-hidden="true" />
             <span className="text-xs font-semibold tracking-[0.14em] text-[#fdecc8]">
-              第 {nextStage.id} 層 · {nextStage.name}
+              {activeMode === 'bunker'
+                ? `已解鎖第 ${nextStage.id} 秘境 · ${nextStage.name}`
+                : `第 ${nextStage.id} 層 · ${nextStage.name}`}
             </span>
           </button>
         </div>

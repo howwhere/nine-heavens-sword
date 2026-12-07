@@ -1,0 +1,412 @@
+import React from 'react';
+import {
+  ArrowLeft,
+  Backpack,
+  KeyRound,
+  Lock,
+  RotateCcw,
+  Shield,
+  Swords,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { CHINESE_NUMERALS, STAGES, type RealmName } from '../data/stages';
+import {
+  BUNKER_COVER_COUNT,
+  BUNKER_TOTAL_ENEMIES,
+  BUNKER_WAVE_INTERVAL,
+  BUNKER_WAVE_SIZE,
+  computeDerivedStats,
+  getBunkerBossAttack,
+  getBunkerBossHp,
+  getBunkerCoverHp,
+  getBunkerEnemyAttack,
+  getBunkerEnemyHp,
+  getBunkerHitsToKill,
+  getUnarmoredBaseAttack,
+  getUnarmoredMaxHp,
+} from '../data/rpg';
+import type { SaveData } from '../game/saveManager';
+
+interface BunkerStageMenuProps {
+  saveData: SaveData;
+  selectedBunkerStage: number;
+  isMuted: boolean;
+  onToggleMute: () => void;
+  onSelectBunkerStage: (stageId: number) => void;
+  onEnterBunkerStage: (stageId: number) => void;
+  onOpenHub: () => void;
+  onOpenTransfer: () => void;
+  onReturnTowerMap: () => void;
+  onResetBunkerStages: () => void;
+}
+
+const COVER_THEME_LABEL: Record<RealmName, string> = {
+  人界: '水墨巨岩 / 古剎斷碑',
+  靈界: '幽冥石燈 / 荒原圖騰柱',
+  仙界: '仙宮玉欄 / 雷紋古鼎',
+};
+
+export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
+  saveData,
+  selectedBunkerStage,
+  isMuted,
+  onToggleMute,
+  onSelectBunkerStage,
+  onEnterBunkerStage,
+  onOpenHub,
+  onOpenTransfer,
+  onReturnTowerMap,
+  onResetBunkerStages,
+}) => {
+  const clearedSet = new Set(saveData.bunkerClearedStages);
+  const allCleared = clearedSet.size >= STAGES.length;
+
+  const unarmoredHp = getUnarmoredMaxHp(saveData.hpPoints);
+  const unarmoredAtk = getUnarmoredBaseAttack(saveData.spiritPoints);
+  const enemyAtk = getBunkerEnemyAttack(saveData.hpPoints);
+  const bossHp = getBunkerBossHp(saveData.spiritPoints);
+  const bossAtk = getBunkerBossAttack(saveData.hpPoints);
+
+  const derived = computeDerivedStats({
+    hpPoints: saveData.hpPoints,
+    spiritPoints: saveData.spiritPoints,
+    equippedWeapon: saveData.equippedWeapon,
+    equippedArmor: saveData.equippedArmor,
+  });
+
+  const activeStage =
+    STAGES.find((s) => s.id === selectedBunkerStage) ?? STAGES[0];
+  const activeUnlocked = activeStage.id <= saveData.bunkerUnlockedStage;
+
+  return (
+    <div className="relative w-full h-full silk-mounting-bg overflow-y-auto overflow-x-hidden flex flex-col">
+      {/* Top Antique Header Bar */}
+      <header className="shrink-0 bg-[#17120e] border-b border-[#e8bc52]/35 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-7 h-11 bg-[#A83226] border border-[#f4dfba]/55 flex items-center justify-center shrink-0 shadow">
+            <span className="writing-vertical text-[11px] font-bold text-[#fbf0d8] tracking-[0.14em]">
+              秘境
+            </span>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <h1 className="font-brush text-2xl sm:text-3xl leading-none text-[#f4e5c3] tracking-[0.16em]">
+                秘境伏魔・掩體破陣
+              </h1>
+              <span className="text-[11px] font-semibold tracking-[0.18em] text-[#e8bc52]">
+                已破 {clearedSet.size} / 9 關
+              </span>
+            </div>
+            <div className="text-[11.5px] text-[#cbb68e] tracking-[0.1em] mt-1 tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <span>修為 Lv.{saveData.level}</span>
+              <span className="text-[#ffd966] font-semibold">
+                靈石 {saveData.spiritStones}
+              </span>
+              <span className="text-[#d6c29c]/85">
+                靜止全景 · 每 {BUNKER_WAVE_INTERVAL} 秒湧入 {BUNKER_WAVE_SIZE} 妖 · 共 {BUNKER_TOTAL_ENEMIES} 妖
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenHub}
+            className="ink-brush-btn px-3 py-1.5 text-xs font-bold tracking-[0.14em] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Backpack className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span>洞府整備</span>
+            {saveData.statPoints > 0 && (
+              <span className="px-1 py-0.5 text-[10px] leading-none bg-[#A83226] text-[#fbf0d8] tabular-nums">
+                +{saveData.statPoints}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTransfer}
+            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span className="hidden sm:inline">引魂玉簡</span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            aria-label={isMuted ? '開啟音效' : '靜音'}
+          >
+            {isMuted ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onReturnTowerMap}
+            className="px-3.5 py-1.5 text-xs font-bold tracking-[0.14em] text-[#fbf0d8] bg-[#2c2117] border border-[#e8bc52]/70 hover:bg-[#3b2c1e] hover:border-[#ffd966] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span>返回九天登仙</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+        {/* Live Dynamic Unarmored Scaling Summary Bar */}
+        <section className="parchment-panel p-4 sm:p-5 border-2 border-[#7b633d]">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+              <div className="text-[11px] font-bold tracking-[0.26em] text-[#A83226]">
+                動態裸裝相對規則・雙模式修為裝備 100% 互通
+              </div>
+              <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
+                妖魔依當前<strong className="text-[#1E1B18]">裸裝基礎屬性</strong>即時定標：
+                普攻 <strong className="text-[#1E1B18]">3～6 劍</strong>擊殺、裸裝至多挨{' '}
+                <strong className="text-[#A83226]">5 次</strong>攻擊；穿戴高階飛劍與道袍可發揮破陣壓制優勢。打破{' '}
+                <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 座掩體</strong>可令藏匿妖魔暈眩{' '}
+                <strong className="text-[#1E1B18]">0.6 秒</strong>且本場無法再躲藏。
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">
+              <div className="px-3 py-2 bg-[#efe2c6] border border-[#8e744b]/55">
+                <div className="text-[10px] text-[#6d5a3d] tracking-wider">裸裝氣血</div>
+                <div className="text-sm font-black text-[#1E1B18] mt-0.5">{unarmoredHp}</div>
+                <div className="text-[10px] text-[#7a6340]">實戰 {derived.maxHp}</div>
+              </div>
+              <div className="px-3 py-2 bg-[#efe2c6] border border-[#8e744b]/55">
+                <div className="text-[10px] text-[#6d5a3d] tracking-wider">裸裝靈力</div>
+                <div className="text-sm font-black text-[#1E1B18] mt-0.5">{unarmoredAtk}</div>
+                <div className="text-[10px] text-[#7a6340]">實戰 {derived.attack}</div>
+              </div>
+              <div className="px-3 py-2 bg-[#efe2c6] border border-[#a83226]/45">
+                <div className="text-[10px] text-[#873226] tracking-wider">妖魔單擊</div>
+                <div className="text-sm font-black text-[#A83226] mt-0.5">{enemyAtk}</div>
+                <div className="text-[10px] text-[#7a6340]">減傷 {Math.round(derived.damageReduction * 100)}%</div>
+              </div>
+              <div className="px-3 py-2 bg-[#efe2c6] border border-[#8e744b]/55">
+                <div className="text-[10px] text-[#6d5a3d] tracking-wider">九天魔尊血</div>
+                <div className="text-sm font-black text-[#8a2319] mt-0.5">
+                  {bossHp.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-[#7a6340]">269 妖總和</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 9-Stage Grid (3 Realms × 3 Stages) */}
+        <section aria-label="秘境九重關選單" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {STAGES.map((st) => {
+            const unlocked = st.id <= saveData.bunkerUnlockedStage;
+            const cleared = clearedSet.has(st.id);
+            const selected = st.id === selectedBunkerStage;
+            const hits = getBunkerHitsToKill(st.id);
+            const enemyHp = getBunkerEnemyHp(st.id, saveData.spiritPoints);
+            const coverHp = getBunkerCoverHp(st.id, saveData.spiritPoints);
+
+            return (
+              <div
+                key={st.id}
+                onClick={() => {
+                  if (unlocked) onSelectBunkerStage(st.id);
+                }}
+                onDoubleClick={() => {
+                  if (unlocked) onEnterBunkerStage(st.id);
+                }}
+                className={`relative p-4 flex flex-col justify-between gap-3 border-2 transition-colors ${
+                  !unlocked
+                    ? 'bg-[#211b15]/92 border-[#594b36]/40 text-[#8c7d65]'
+                    : selected
+                      ? 'bg-[#f8eed9] border-[#A83226] text-[#1E1B18] shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer'
+                      : 'bg-[#efe2c5] border-[#7b633d]/70 hover:border-[#c99b3b] text-[#1E1B18] cursor-pointer'
+                }`}
+              >
+                <div>
+                  {/* Top Row: Index + Realm + Antique Square Stamp */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-7 h-7 flex items-center justify-center font-brush text-lg border ${
+                          !unlocked
+                            ? 'bg-[#1a1510] border-[#594b36]/50 text-[#7d6f58]'
+                            : st.hasBoss
+                              ? 'bg-[#A83226] border-[#f4dfba]/60 text-[#fbf0d8]'
+                              : 'bg-[#231b13] border-[#e8bc52]/65 text-[#f4dfaa]'
+                        }`}
+                      >
+                        {CHINESE_NUMERALS[st.id - 1]}
+                      </span>
+                      <div>
+                        <div
+                          className={`text-[10.5px] font-bold tracking-[0.2em] ${
+                            unlocked ? 'text-[#7b5d2b]' : 'text-[#746752]'
+                          }`}
+                        >
+                          第 {st.id} 秘境 · {st.realm}
+                        </div>
+                        <h2
+                          className={`font-brush text-2xl leading-tight tracking-[0.12em] ${
+                            unlocked ? 'text-[#1E1B18]' : 'text-[#8c7d65]'
+                          }`}
+                        >
+                          {st.name}
+                        </h2>
+                      </div>
+                    </div>
+
+                    {cleared ? (
+                      <div className="px-2 py-0.5 bg-[#A83226] border border-[#f5dfa9]/65 text-[#fbf0d8] text-[10.5px] font-bold tracking-[0.14em] shrink-0">
+                        已破陣
+                      </div>
+                    ) : unlocked ? (
+                      <div className="px-2 py-0.5 bg-[#2a2016] border border-[#e8bc52]/75 text-[#f4d78b] text-[10.5px] font-bold tracking-[0.14em] shrink-0">
+                        可挑戰
+                      </div>
+                    ) : (
+                      <div className="px-2 py-0.5 bg-[#18130e] border border-[#594b36]/55 text-[#8a7b63] text-[10.5px] tracking-[0.1em] flex items-center gap-1 shrink-0">
+                        <Lock className="w-3 h-3" />
+                        <span>未解鎖</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Divider */}
+                  <div
+                    className={`h-px my-2.5 ${
+                      unlocked ? 'bg-[#7b633d]/30' : 'bg-[#594b36]/30'
+                    }`}
+                  />
+
+                  {/* Stage Numerical Intel */}
+                  <div className="space-y-1.5 text-[12px] tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
+                        場地掩體（6 座）
+                      </span>
+                      <span className="font-semibold text-right">
+                        {COVER_THEME_LABEL[st.realm]}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
+                        妖魔血量（裸裝 {hits} 劍）
+                      </span>
+                      <span className="font-bold">
+                        {enemyHp.toLocaleString()}　·　攻 {enemyAtk}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
+                        掩體耐久（1.2×）
+                      </span>
+                      <span className="font-semibold flex items-center gap-1">
+                        <Shield className="w-3 h-3 text-[#9a7930]" />
+                        {coverHp.toLocaleString()}
+                      </span>
+                    </div>
+                    {st.hasBoss ? (
+                      <div
+                        className={`mt-1.5 pt-1.5 border-t flex items-center justify-between gap-2 text-[11.5px] ${
+                          unlocked
+                            ? 'border-[#A83226]/30 text-[#A83226]'
+                            : 'border-[#594b36]/30 text-[#8a6159]'
+                        }`}
+                      >
+                        <span className="font-bold">第 30 敵・九天魔尊</span>
+                        <span className="font-black">
+                          {bossHp.toLocaleString()} / 攻 {bossAtk}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
+                          鎮守妖魔
+                        </span>
+                        <span className="text-right truncate max-w-[165px]">
+                          {st.enemySummary}（30 名）
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Action Button */}
+                <div className="pt-1 flex items-center justify-end">
+                  {unlocked ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEnterBunkerStage(st.id);
+                      }}
+                      className={`w-full py-2 text-xs font-bold tracking-[0.18em] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                        selected || !cleared
+                          ? 'vermilion-brush-btn'
+                          : 'ink-brush-btn'
+                      }`}
+                    >
+                      <Swords className="w-3.5 h-3.5" />
+                      <span>
+                        {cleared ? `再戰第 ${st.id} 秘境` : `進入第 ${st.id} 秘境`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-full py-1.5 text-center text-[11px] tracking-[0.14em] border border-[#594b36]/40 text-[#7d6f58]">
+                      需先通關第 {st.id - 1} 秘境
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* All-Cleared NG+ Reset Strip for Bunker Mode */}
+        {allCleared && (
+          <section className="parchment-panel p-4 border-2 border-[#A83226]/70 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-[#A83226] tracking-[0.14em]">
+                秘境九重・全數破陣！
+              </div>
+              <p className="text-xs text-[#4a3e2f] mt-0.5">
+                「重戰秘境九重」僅重置秘境伏魔關卡至第 1 關，完整保留九天登仙進度與全部修為、靈石、裝備與丹藥。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onResetBunkerStages}
+              className="ink-brush-btn px-4 py-2 text-xs font-bold tracking-[0.14em] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span>重戰秘境九重</span>
+            </button>
+          </section>
+        )}
+      </div>
+
+      {/* Bottom Sticky Launch Bar */}
+      <footer className="shrink-0 bg-[#17120e] border-t border-[#e8bc52]/30 px-4 py-3 flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          disabled={!activeUnlocked}
+          onClick={() => onEnterBunkerStage(activeStage.id)}
+          className="vermilion-brush-btn px-9 py-2.5 flex items-center gap-3 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+        >
+          <span className="font-brush text-2xl leading-none tracking-[0.18em]">
+            破陣第 {activeStage.id} 關
+          </span>
+          <span className="h-4 w-px bg-[#f4d48a]/45" aria-hidden="true" />
+          <span className="text-xs font-semibold tracking-[0.14em] text-[#fdecc8]">
+            {activeStage.name}（{activeStage.realm}）
+          </span>
+        </button>
+      </footer>
+    </div>
+  );
+};

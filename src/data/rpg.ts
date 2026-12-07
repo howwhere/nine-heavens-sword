@@ -496,3 +496,69 @@ export function buildStageFlyingFlags(count: number, themeId: string): boolean[]
   return flags;
 }
 
+// ============================================================================
+// 第二遊戲模式：「秘境伏魔（靜止戰場・掩體破陣模式）」動態裸裝相對數值公式
+// ============================================================================
+
+export const BUNKER_TOTAL_ENEMIES = 30;
+export const BUNKER_WAVE_SIZE = 5;
+export const BUNKER_WAVE_INTERVAL = 5.0; // 每 5 秒生 5 隻（t = 0, 5, 10, 15, 20, 25s 共 6 波）
+export const BUNKER_TOTAL_WAVES = 6;
+export const BUNKER_COVER_COUNT = 6;
+export const BUNKER_SLOTS_PER_COVER = 5;
+
+/** 裸裝最大氣血：100 + hpStatPoints * 40（不計裝甲加成） */
+export function getUnarmoredMaxHp(hpStatPoints: number): number {
+  const pts = Math.max(0, Math.floor(hpStatPoints));
+  return BASE_PLAYER_HP + pts * HP_PER_STAT_POINT;
+}
+
+/** 裸裝原始攻擊力：25 + spiritStatPoints * 15（不計武器加成） */
+export function getUnarmoredBaseAttack(spiritStatPoints: number): number {
+  const pts = Math.max(0, Math.floor(spiritStatPoints));
+  return BASE_PLAYER_ATTACK + pts * ATTACK_PER_STAT_POINT;
+}
+
+/** 秘境伏魔普通妖魔所需裸裝普攻次數：1~2關 3下、3~4關 4下、5~6關 5下、7~9關 6下 */
+export function getBunkerHitsToKill(stageId: number): number {
+  const lv = Math.max(1, Math.min(9, Math.floor(stageId)));
+  return Math.min(6, 3 + Math.floor((lv - 1) / 2));
+}
+
+/** 秘境伏魔普通妖魔攻擊力：playerUnarmoredMaxHp / 5（保留 1 位小數，裸裝至多挨 5 下） */
+export function getBunkerEnemyAttack(hpStatPoints: number): number {
+  return Number((getUnarmoredMaxHp(hpStatPoints) / 5).toFixed(1));
+}
+
+/** 秘境伏魔普通妖魔血量：Math.round(playerBaseAtk * hitsToKill) */
+export function getBunkerEnemyHp(stageId: number, spiritStatPoints: number): number {
+  const baseAtk = getUnarmoredBaseAttack(spiritStatPoints);
+  return Math.round(baseAtk * getBunkerHitsToKill(stageId));
+}
+
+/** 秘境伏魔遮蔽物耐久度：Math.round(enemyHp * 1.2) */
+export function getBunkerCoverHp(stageId: number, spiritStatPoints: number): number {
+  return Math.round(getBunkerEnemyHp(stageId, spiritStatPoints) * 1.2);
+}
+
+/**
+ * 秘境伏魔第 9 關守關魔王「九天魔尊」總血量：
+ * 嚴格等於第 1～8 關（各 30 隻）與第 9 關（前 29 隻）共 269 隻普通妖魔血量總和。
+ */
+export function getBunkerBossHp(spiritStatPoints: number): number {
+  const playerBaseAtk = getUnarmoredBaseAttack(spiritStatPoints);
+  let bossTotalHp = 0;
+  for (let s = 1; s <= 9; s++) {
+    const hits = Math.min(6, 3 + Math.floor((s - 1) / 2));
+    const count = s === 9 ? 29 : 30;
+    bossTotalHp += Math.round(playerBaseAtk * hits) * count;
+  }
+  return bossTotalHp;
+}
+
+/** 秘境伏魔魔王攻擊力：enemyAtk * 1.5（保留 1 位小數） */
+export function getBunkerBossAttack(hpStatPoints: number): number {
+  return Number((getBunkerEnemyAttack(hpStatPoints) * 1.5).toFixed(1));
+}
+
+

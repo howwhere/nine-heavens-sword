@@ -13,8 +13,10 @@ const TRANSFER_PREFIX = 'SJYJ2:';
 
 export interface SaveData {
   version: 2;
-  unlockedStage: number; // 1..9
+  unlockedStage: number; // 1..9（九天登仙模式）
   clearedStages: number[];
+  bunkerUnlockedStage: number; // 1..9（秘境伏魔模式）
+  bunkerClearedStages: number[];
   totalSlain: number;
   level: number;
   exp: number;
@@ -78,6 +80,8 @@ export function createDefaultSave(): SaveData {
     version: 2,
     unlockedStage: 1,
     clearedStages: [],
+    bunkerUnlockedStage: 1,
+    bunkerClearedStages: [],
     totalSlain: 0,
     level: 1,
     exp: 0,
@@ -111,6 +115,17 @@ export function sanitizeSaveData(raw: unknown): SaveData {
       if (typeof item === 'number' && Number.isFinite(item)) {
         const n = Math.floor(item);
         if (n >= 1 && n <= 9) clearedSet.add(n);
+      }
+    }
+  }
+
+  const bunkerUnlockedStage = clampInt(obj.bunkerUnlockedStage, 1, 9, 1);
+  const bunkerClearedSet = new Set<number>();
+  if (Array.isArray(obj.bunkerClearedStages)) {
+    for (const item of obj.bunkerClearedStages) {
+      if (typeof item === 'number' && Number.isFinite(item)) {
+        const n = Math.floor(item);
+        if (n >= 1 && n <= 9) bunkerClearedSet.add(n);
       }
     }
   }
@@ -155,6 +170,8 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     version: 2,
     unlockedStage,
     clearedStages: Array.from(clearedSet).sort((a, b) => a - b),
+    bunkerUnlockedStage,
+    bunkerClearedStages: Array.from(bunkerClearedSet).sort((a, b) => a - b),
     totalSlain: clampInt(obj.totalSlain, 0, 99_999_999, 0),
     level: clampInt(obj.level, 1, 999, 1),
     exp: clampInt(obj.exp, 0, 99_999_999, 0),
@@ -263,6 +280,21 @@ export class SaveManager {
       ...sanitizeSaveData(current),
       unlockedStage: 1,
       clearedStages: [],
+      updatedAt: Date.now(),
+    };
+    this.save(next);
+    return next;
+  }
+
+  /**
+   * 秘境伏魔「重頭再戰」：僅重置秘境伏魔關卡進度回第 1 關，
+   * 完整保留九天登仙進度與所有等級、屬性、靈石、裝備與丹藥。
+   */
+  public resetBunkerStagesOnly(current: SaveData): SaveData {
+    const next: SaveData = {
+      ...sanitizeSaveData(current),
+      bunkerUnlockedStage: 1,
+      bunkerClearedStages: [],
       updatedAt: Date.now(),
     };
     this.save(next);

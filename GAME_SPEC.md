@@ -54,16 +54,17 @@
         └──► 若為第 9 關 ────► 「飛升九重天・全破」➔ 重頭再戰（保留等級／裝備／靈石） / 覽九天全卷
   ```
 
-### 2.2 六態遊戲狀態機 `[LOCKED]`
+### 2.2 七態遊戲狀態機 `[LOCKED]`
 
 | 狀態名稱 | 畫面內容 | 進入條件 | 離開條件與停留時間 | 觸發音效 |
 | :--- | :--- | :--- | :--- | :--- |
-| `MAP_SCREEN` | 直向長卷《三界九天圖》與 9 層垂直節點、Lv／靈石、洞府／引魂玉簡／徹底洗髓鈕 | 遊戲啟動；洞府點擊「繼續攀登下一重天」或「返回九天圖」 | 進入關卡 ➔ `BATTLE_SCREEN`；點擊「洞府整備」➔ `CHARACTER_HUB` | 揮劍清嘯；過關攀升播五聲音階，抵達播古鐘 |
-| `CHARACTER_HUB` | **洞府整備三頁籤**（修為屬性／人物裝備欄含 3D 可旋轉預覽／仙坊商店） | 第 1～8 關 `STAGE_CLEAR` 停留 2000 ms 後自動進入；或於地圖／戰敗點擊「洞府整備」 | 「繼續攀登下一重天」➔ `MAP_SCREEN`（播放 1.22s 攀升）；「返回九天圖」／「進入第 N 關」 | 購買／加點／換裝提示音 |
-| `BATTLE_SCREEN` | 3D 第三人稱戰鬥場景 + 2D 浮動紅字／微縮準星 + 主角頭頂數值血條 + 左下丹藥快捷欄 | 從地圖／洞府進入、點擊「再戰此關」或 WebGL 中斷重進 | 全部 10 名解決且 `hp > 0` ➔ `STAGE_CLEAR`；`hp <= 0` ➔ `GAME_OVER`；返回地圖 ➔ `MAP_SCREEN` | 揮劍、命中／斬殺、妖魔施法、受損、升級、服丹、Boss 戰鼓 |
-| `STAGE_CLEAR` | 畫面中央蓋落 2×2 硃砂方印「斬妖成功」+ 下方顯示 `獲得靈石 +XX｜經驗 +XXX`，同時靈石吸取飛入主角 | 解決該關全部 10 名妖魔且 `hp > 0` | **自動停留 2000 ms**：第 1～8 關進入 `CHARACTER_HUB`；第 9 關切入 `ALL_CLEAR` | 印章蓋落、120ms 後青銅古鐘、靈石連環吸取清響 |
-| `GAME_OVER` | 宣紙卷軸展開顯示「真氣耗盡」與本役斬妖／已獲經驗 | `hp` 降至 `0` | 「再戰此關」➔ `BATTLE_SCREEN`；「洞府整備」➔ `CHARACTER_HUB`；「返回九天圖」➔ `MAP_SCREEN` | 最後一次受擊時已播受損聲 |
-| `ALL_CLEAR` | 「飛升九重天・全破」卷軸賀詞（等級、通關 9/9 層、累計斬妖數） | 第 9 關 `STAGE_CLEAR` 停留 2000 ms 後自動切換 | 「重頭再戰」（**僅重置關卡至第 1 層，完整保留等級／屬性／靈石／裝備／丹藥**）或「覽九天全卷」➔ `MAP_SCREEN` | 由前態宏亮古鐘延續 |
+| `MAP_SCREEN` | 直向長卷《三界九天圖》與 9 層垂直節點、Lv／靈石、「秘境伏魔｜掩體破陣」入口、洞府／引魂玉簡／徹底洗髓鈕 | 遊戲啟動；洞府點擊「繼續攀登下一重天」或「返回九天圖」；由秘境返回 | 進入關卡 ➔ `BATTLE_SCREEN`；點擊「洞府整備」➔ `CHARACTER_HUB`；點擊「秘境伏魔」➔ `BUNKER_MENU` | 揮劍清嘯；過關攀升播五聲音階，抵達播古鐘 |
+| `BUNKER_MENU` | **秘境九重關選單面板**（靜止戰場・掩體破陣模式，顯示裸裝／裝備即時戰力、各關掩體與破陣狀態） | 於 `MAP_SCREEN` 點擊「秘境伏魔｜掩體破陣」，或自秘境戰鬥／洞府返回 | 選定已解鎖關卡 ➔ `BATTLE_SCREEN`（`mode: 'bunker'`）；「洞府整備」➔ `CHARACTER_HUB`；「返回九天登仙」➔ `MAP_SCREEN` | 揮劍清嘯 |
+| `CHARACTER_HUB` | **洞府整備三頁籤**（修為屬性／人物裝備欄含 3D 可旋轉預覽／仙坊商店，雙模式共用角色檔案） | 第 1～8 關 `STAGE_CLEAR` 停留 2000 ms 後自動進入；或於地圖／秘境選單／戰敗點擊「洞府整備」 | 登塔模式返回 `MAP_SCREEN`（播 1.22s 攀升）；秘境模式返回 `BUNKER_MENU` 或直接「進入第 N 秘境」 | 購買／加點／換裝提示音 |
+| `BATTLE_SCREEN` | 3D 戰鬥場景（登塔推進或秘境靜止全景掩體）+ 2D 浮動紅字／準星 + 主角頭頂數值血條 + 左下丹藥快捷欄 | 從地圖／秘境選單／洞府進入、點擊「再戰此關」或 WebGL 中斷重進 | 全部妖魔解決且 `hp > 0` ➔ `STAGE_CLEAR`；`hp <= 0` ➔ `GAME_OVER`；返回地圖／秘境選單 | 揮劍、命中／斬殺、掩體碎裂、妖魔施法、受損、升級、服丹、Boss 戰鼓 |
+| `STAGE_CLEAR` | 畫面中央蓋落 2×2 硃砂方印「斬妖成功」+ 下方顯示 `獲得靈石 +XX｜經驗 +XXX`，同時靈石吸取飛入主角 | 解決該關全部妖魔（登塔 10 名／秘境 30 名）且 `hp > 0` | **自動停留 2000 ms**：第 1～8 關進入 `CHARACTER_HUB`；第 9 關切入 `ALL_CLEAR` | 印章蓋落、120ms 後青銅古鐘、靈石連環吸取清響 |
+| `GAME_OVER` | 宣紙卷軸展開顯示「真氣耗盡」與本役斬妖／已獲經驗 | `hp` 降至 `0` | 「再戰此關」➔ `BATTLE_SCREEN`；「洞府整備」➔ `CHARACTER_HUB`；返回 `MAP_SCREEN` 或 `BUNKER_MENU` | 最後一次受擊時已播受損聲 |
+| `ALL_CLEAR` | 全破卷軸賀詞（登塔「飛升九重天・全破」／秘境「九重秘境・伏魔全破」，含等級、通關 9/9、累計斬妖數） | 第 9 關 `STAGE_CLEAR` 停留 2000 ms 後自動切換 | 「重頭再戰」（**僅重置該模式關卡進度，完整保留等級／屬性／靈石／裝備／丹藥**）或返回地圖／秘境選單 | 由前態宏亮古鐘延續 |
 
 ---
 
@@ -197,6 +198,23 @@
 - **經驗值與即時升級**：擊殺小怪隨機獲得 `10 ~ 100` 經驗、Boss 固定 `1000` 經驗；戰鬥中升級即時播音效並顯示「修為突破」橫幅。
 - **靈石噴灑與過關吸取**：擊殺噴灑 `8 ~ 18` 顆發光靈石晶體落於石階（飛空敵人由半空灑落）；觸發 `STAGE_CLEAR` 時，於 2.0 秒蓋印停留期間全數自動飛入主角體內並伴隨清響。
 
+### 6.7 第二模式：秘境伏魔（靜止戰場・掩體破陣） `[LOCKED]` / `[TUNABLE]`
+- **完全獨立引擎**：保留原版「九天登仙」9 層推進模式 100% 不動；本模式以獨立場景與戰鬥引擎運作，並與原版共用同一份角色修為、屬性加點、靈石、裝備（含 3D Socket 外觀）與丹藥背包。
+- **靜止全景攝影機（`[LOCKED]`）**：攝影機固定於俯視全景 `(0, 11.4, 21.8)` 注視 `(0, 1.35, -8.8)`（不隨主角左右橫移跟隨；窄螢幕自動微調 FOV 以完整容納全場 6 座掩體）。
+- **30 怪四方切入波次（`[TUNABLE]`）**：每關固定 **30 名妖魔**（`剩餘妖魔 X / 30`）；`t = 0s` 立即生成 5 名，之後每 `5.0 秒` 再生成 5 名（共 6 波，同屏上限 30 隻；第 9 關第 6 波先出 4 名小怪，待前 29 名全滅後於中央降臨第 30 名「九天魔尊」）。妖魔自上方高空、左側或右側邊界切入戰場奔向掩體後方，不逼近底部防線。
+- **6 座可破壞界域掩體（`[LOCKED]`）**：
+  - 造型：人界（水墨巨岩／古剎斷碑）、靈界（幽冥石燈／荒原圖騰柱）、仙界（仙宮玉欄／雷紋古鼎）；每座後方設 5 個錯位潛伏點（共 30 格不重疊）。
+  - 耐久條與破壞：頭頂石灰色底 `#9E9A90`、暗金色條 `#D8B86A`（附 4 等分刻度）；受擊浮現紅色扣血數字與石屑水墨粒子；`≤ 50%` 浮現焦墨裂痕、`≤ 25%` 深裂微顫、`0%` 碎裂消失，令後方所有妖魔暈眩 `0.6 秒` 且本場永久無法再躲藏（`canHide = false`）。
+  - 躲藏－探頭 AI：妖魔潛伏於掩體後方時，直線劍氣會優先命中前方掩體（高階寬刃劍氣可於邊緣擦傷探頭目標）；每 `1.2 ~ 2.8 秒` 自上方／左／右探頭、`0.28 秒` 發光前搖後發射縮小版妖氣彈再縮回。
+- **動態裸裝數值公式（`[LOCKED]`，開戰瞬間依 `hpPoints` / `spiritPoints` 計算，不含裝備加成）**：
+  - `playerUnarmoredMaxHp = 100 + hpPoints × 40`
+  - `playerBaseAtk = 25 + spiritPoints × 15`
+  - `enemyAtk = Number((playerUnarmoredMaxHp / 5).toFixed(1))`（受擊仍正常套用裝甲減傷）
+  - `hitsToKill = Math.min(6, 3 + Math.floor((stage - 1) / 2))`（1–2 關 `3`、3–4 關 `4`、5–6 關 `5`、7–9 關 `6`）
+  - `enemyHp = Math.round(playerBaseAtk × hitsToKill)`
+  - `coverHp = Math.round(enemyHp × 1.2)`
+  - **第 9 關 Boss「九天魔尊」**：血量等於第 1～8 關（各 30 隻）＋第 9 關前 29 隻＝ **269 隻普通妖魔總血量**（`1224 × playerBaseAtk`，0 靈力點時為 `30,600`）；攻擊力 `Number((enemyAtk × 1.5).toFixed(1))`；擊殺固定獲 `1000` 經驗。
+
 ---
 
 ## 7. 洞府仙坊裝備、丹藥與關卡資料表 `[TUNABLE]` / `[EXTENSIBLE]`
@@ -224,14 +242,14 @@
 ## 8. 音效系統、v2 存檔引繼與 HUD 規格
 
 ### 8.1 零依賴 Web Audio 合成音效 `[LOCKED]` / `[EXTENSIBLE]`
-除既有 8 組基礎音效外，已新增 `playLevelUp`（修為突破五聲琶音）、`playStoneCollect`（靈石吸取清脆音階）、`playPotionUse`（回血／暴氣丹藥音效）、`playPurchase`（仙坊成交與加點音效）。
+除既有 8 組基礎音效外，已新增 `playLevelUp`（修為突破五聲琶音）、`playStoneCollect`（靈石吸取清脆音階）、`playPotionUse`（回血／暴氣丹藥音效）、`playPurchase`（仙坊成交與加點音效）、`playCoverHit`（掩體石屑受擊與碎裂崩塌音效）。
 
 ### 8.2 存檔系統（`SaveManager` v2）與跨裝置引繼 `[LOCKED]`
 - **鍵值**：`three_realms_sword_progress_v2`（首次載入自動相容遷移舊版 `three_realms_sword_progress_v1`），並抽離 `SaveStorageAdapter` 介面預留未來雲端資料庫擴充。
-- **欄位**：`unlockedStage`、`clearedStages`、`totalSlain`、`level`、`exp`、`statPoints`、`hpPoints`、`spiritPoints`、`spiritStones`、`ownedWeapons`、`ownedArmors`、`equippedWeapon`、`equippedArmor`、`potions`、`selectedHealPotion`、`updatedAt`。
-- **NG+「重頭再戰」**：全破後點擊「重頭再戰」**僅重置 `unlockedStage = 1` 與 `clearedStages = []`**，完整保留修為、屬性、靈石、裝備與丹藥。
+- **欄位**：`unlockedStage`、`clearedStages`、`bunkerUnlockedStage`（預設 `1`）、`bunkerClearedStages`（預設 `[]`）、`totalSlain`、`level`、`exp`、`statPoints`、`hpPoints`、`spiritPoints`、`spiritStones`、`ownedWeapons`、`ownedArmors`、`equippedWeapon`、`equippedArmor`、`potions`、`selectedHealPotion`、`updatedAt`。
+- **NG+「重頭再戰」**：各模式全破後點擊「重頭再戰」**僅重置該模式關卡進度**（登塔重置 `unlockedStage`/`clearedStages`；秘境重置 `bunkerUnlockedStage`/`bunkerClearedStages`），完整保留修為、屬性、靈石、裝備與丹藥。
 - **獨立「徹底洗髓」**：位於《三界九天圖》介面，須通過**頁面內嵌古卷二次確認彈窗**（禁用 `window.confirm`）方才清空全部存檔。
-- **跨裝置「引魂玉簡碼」**：可於地圖與洞府開啟，匯出 `SJYJ2:<fnv1a校驗碼>:<base64>` 支援一鍵複製（含 `file://` 相容降級），匯入時即時校驗並淨化資料。
+- **跨裝置「引魂玉簡碼」**：可於地圖、秘境選單與洞府開啟，匯出 `SJYJ2:<fnv1a校驗碼>:<base64>`（同步包含秘境進度並向下相容舊碼）支援一鍵複製（含 `file://` 相容降級），匯入時即時校驗並淨化資料。
 
 ### 8.3 戰鬥 HUD 佈局 `[LOCKED]`
 - **主角頭頂血條**：投影於主角頭頂正上方（`hp / maxHp`＋純黑底鮮紅血條），滿血閒置 `35%` 半透明，受擊或補血亮起 `100%` 維持 `3 秒`。
