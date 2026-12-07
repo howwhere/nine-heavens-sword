@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STAGES, type GameMode, type GameState } from './data/stages';
 import {
+  RESPEC_COST,
   applyExpGain,
   clampBunkerCoverHits,
   computeDerivedStats,
@@ -8,15 +9,18 @@ import {
   getPotionDef,
   getWeaponDef,
   type ArmorId,
+  type BattleRuntimeSettings,
   type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
+  type SwordQiColorId,
   type WeaponId,
 } from './data/rpg';
 import { ScrollMap } from './components/ScrollMap';
 import { BunkerStageMenu } from './components/BunkerStageMenu';
 import { BattleView, type LevelUpNotice } from './components/BattleView';
 import { CharacterHub, type LastClearReward } from './components/CharacterHub';
+import { SettingsModal } from './components/SettingsModal';
 import { TransferModal } from './components/TransferModal';
 import { soundEngine } from './game/audio';
 import { saveManager, type SaveData } from './game/saveManager';
@@ -41,6 +45,11 @@ function buildBattleLoadout(data: SaveData): BattlePlayerLoadout {
     qiWidthLevel: derived.qiWidthLevel,
     potions: { ...data.potions },
     selectedHealPotion: data.selectedHealPotion,
+    runtimeSettings: {
+      screenShake: data.screenShake,
+      autoFireToggle: data.autoFireToggle,
+      swordQiColorId: data.swordQiColorId,
+    },
   };
 }
 
@@ -71,7 +80,7 @@ export default function App() {
   );
   const [levelUpNotice, setLevelUpNotice] = useState<LevelUpNotice | null>(null);
   const [transferOpen, setTransferOpen] = useState<boolean>(false);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   const clearTimerRef = useRef<number | null>(null);
   const levelUpTimerRef = useRef<number | null>(null);
@@ -81,6 +90,24 @@ export default function App() {
   useEffect(() => {
     saveManager.save(saveData);
   }, [saveData]);
+
+  // Keep Web Audio mute state in lockstep with persisted saveData.soundEnabled
+  useEffect(() => {
+    soundEngine.setMuted(!saveData.soundEnabled);
+  }, [saveData.soundEnabled]);
+
+  // PC shortcut: ESC toggles SettingsModal (and pauses/resumes battle) during BATTLE_SCREEN
+  useEffect(() => {
+    if (gameState !== 'BATTLE_SCREEN') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat) return;
+      if (transferOpen) return;
+      e.preventDefault();
+      setSettingsOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameState, transferOpen]);
 
   useEffect(() => {
     return () => {
@@ -105,9 +132,46 @@ export default function App() {
     [saveData.clearedStages],
   );
 
-  const handleToggleMute = useCallback(() => {
-    const next = soundEngine.toggleMute();
-    setIsMuted(next);
+  const runtimeSettings = useMemo<BattleRuntimeSettings>(
+    () => ({
+      screenShake: saveData.screenShake,
+      autoFireToggle: saveData.autoFireToggle,
+      swordQiColorId: saveData.swordQiColorId,
+    }),
+    [saveData.screenShake, saveData.autoFireToggle, saveData.swordQiColorId],
+  );
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handleChangeSoundEnabled = useCallback((enabled: boolean) => {
+    soundEngine.setMuted(!enabled);
+    setSaveData((prev) =>
+      prev.soundEnabled === enabled ? prev : { ...prev, soundEnabled: enabled },
+    );
+  }, []);
+
+  const handleChangeScreenShake = useCallback((enabled: boolean) => {
+    setSaveData((prev) =>
+      prev.screenShake === enabled ? prev : { ...prev, screenShake: enabled },
+    );
+  }, []);
+
+  const handleChangeAutoFireToggle = useCallback((enabled: boolean) => {
+    setSaveData((prev) =>
+      prev.autoFireToggle === enabled
+        ? prev
+        : { ...prev, autoFireToggle: enabled },
+    );
+  }, []);
+
+  const handleChangeSwordQiColor = useCallback((colorId: SwordQiColorId) => {
+    setSaveData((prev) =>
+      prev.swordQiColorId === colorId
+        ? prev
+        : { ...prev, swordQiColorId: colorId },
+    );
   }, []);
 
   const handleEnterStage = useCallback(
@@ -285,6 +349,7 @@ export default function App() {
       });
 
       // Slam the 2×2「斬妖成功」vermilion seal + ancient bronze temple bell (while stones vacuum in!)
+      setSettingsOpen(false);
       setGameState('STAGE_CLEAR');
       soundEngine.playStamp();
       window.setTimeout(() => soundEngine.playClearBell(isFinalStage), 120);
@@ -323,6 +388,7 @@ export default function App() {
         ...prev,
         totalSlain: prev.totalSlain + killed,
       }));
+      setSettingsOpen(false);
       setGameState('GAME_OVER');
     },
     [cancelClearTimer],
@@ -401,6 +467,20 @@ export default function App() {
         hpPoints: stat === 'hp' ? prev.hpPoints + spend : prev.hpPoints,
         spiritPoints:
           stat === 'spirit' ? prev.spiritPoints + spend : prev.spiritPoints,
+      };
+    });
+  }, []);
+
+  const handleRespecStats = useCallback(() => {
+    setSaveData((prev) => {
+      const invested = prev.hpPoints + prev.spiritPoints;
+      if (invested <= 0 || prev.spiritStones < RESPEC_COST) return prev;
+      return {
+        ...prev,
+        spiritStones: prev.spiritStones - RESPEC_COST,
+        statPoints: prev.statPoints + invested,
+        hpPoints: 0,
+        spiritPoints: 0,
       };
     });
   }, []);
@@ -504,8 +584,7 @@ export default function App() {
             handleOpenHubFromMap();
           }}
           onOpenTransfer={() => setTransferOpen(true)}
-          isMuted={isMuted}
-          onToggleMute={handleToggleMute}
+          onOpenSettings={handleOpenSettings}
           onHardReset={handleHardReset}
         />
       )}
@@ -514,8 +593,7 @@ export default function App() {
         <BunkerStageMenu
           saveData={saveData}
           selectedBunkerStage={selectedBunkerStage}
-          isMuted={isMuted}
-          onToggleMute={handleToggleMute}
+          onOpenSettings={handleOpenSettings}
           onSelectBunkerStage={setSelectedBunkerStage}
           onEnterBunkerStage={handleEnterBunkerStage}
           onOpenHub={() => {
@@ -539,8 +617,7 @@ export default function App() {
           }
           pendingAscendFrom={pendingAscendFrom}
           lastClearReward={lastClearReward}
-          isMuted={isMuted}
-          onToggleMute={handleToggleMute}
+          onOpenSettings={handleOpenSettings}
           onContinueAscend={handleContinueAscend}
           onReturnMap={
             activeMode === 'bunker' ? handleOpenBunkerMenu : handleReturnMap
@@ -549,6 +626,7 @@ export default function App() {
             activeMode === 'bunker' ? handleEnterBunkerStage : handleEnterStage
           }
           onAllocateStat={handleAllocateStat}
+          onRespecStats={handleRespecStats}
           onEquipWeapon={handleEquipWeapon}
           onEquipArmor={handleEquipArmor}
           onSelectHealPotion={handleSelectHealPotion}
@@ -568,6 +646,8 @@ export default function App() {
           stage={activeStage}
           battleKey={battleKey}
           gameState={gameState}
+          paused={settingsOpen || transferOpen}
+          runtimeSettings={runtimeSettings}
           loadout={battleLoadout}
           hpPoints={saveData.hpPoints}
           spiritPoints={saveData.spiritPoints}
@@ -575,8 +655,7 @@ export default function App() {
           bunkerCoverHits={saveData.bunkerCoverHits}
           playerLevel={saveData.level}
           levelUpNotice={levelUpNotice}
-          isMuted={isMuted}
-          onToggleMute={handleToggleMute}
+          onOpenSettings={handleOpenSettings}
           onReturnMap={handleReturnMap}
           onReturnBunkerMenu={handleOpenBunkerMenu}
           onOpenHub={handleOpenHubFromMap}
@@ -589,6 +668,19 @@ export default function App() {
           totalSlainAllStages={saveData.totalSlain}
         />
       )}
+
+      <SettingsModal
+        open={settingsOpen}
+        isBattleContext={gameState === 'BATTLE_SCREEN'}
+        saveData={saveData}
+        onClose={() => setSettingsOpen(false)}
+        onChangeSoundEnabled={handleChangeSoundEnabled}
+        onChangeScreenShake={handleChangeScreenShake}
+        onChangeAutoFireToggle={handleChangeAutoFireToggle}
+        onChangeSwordQiColor={handleChangeSwordQiColor}
+        onChangeCoverMode={handleChangeBunkerCoverMode}
+        onChangeCoverHits={handleChangeBunkerCoverHits}
+      />
 
       <TransferModal
         open={transferOpen}

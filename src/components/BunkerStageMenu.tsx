@@ -8,10 +8,9 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Settings,
   Shield,
   Swords,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import {
   CHINESE_NUMERALS,
@@ -50,8 +49,7 @@ import type { SaveData } from '../game/saveManager';
 interface BunkerStageMenuProps {
   saveData: SaveData;
   selectedBunkerStage: number;
-  isMuted: boolean;
-  onToggleMute: () => void;
+  onOpenSettings: () => void;
   onSelectBunkerStage: (stageId: number) => void;
   onEnterBunkerStage: (stageId: number) => void;
   onOpenHub: () => void;
@@ -67,8 +65,7 @@ interface BunkerStageMenuProps {
 export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   saveData,
   selectedBunkerStage,
-  isMuted,
-  onToggleMute,
+  onOpenSettings,
   onSelectBunkerStage,
   onEnterBunkerStage,
   onOpenHub,
@@ -194,16 +191,12 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
           )}
           <button
             type="button"
-            onClick={onToggleMute}
+            onClick={onOpenSettings}
             className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            aria-label={isMuted ? '開啟音效' : '靜音'}
+            aria-label="開啟仙府設定"
           >
-            {isMuted ? (
-              <VolumeX className="w-3.5 h-3.5" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
+            <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span className="hidden sm:inline">設定</span>
           </button>
           <button
             type="button"

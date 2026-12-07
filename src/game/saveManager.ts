@@ -3,11 +3,13 @@ import {
   BUNKER_COVER_DEFAULT_HITS,
   BUNKER_COVER_MAX_HITS,
   BUNKER_COVER_MIN_HITS,
+  VALID_SWORD_QI_COLOR_IDS,
   WEAPONS,
   type ArmorId,
   type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
+  type SwordQiColorId,
   type WeaponId,
 } from '../data/rpg';
 
@@ -36,6 +38,10 @@ export interface SaveData {
   equippedArmor: ArmorId;
   potions: Record<PotionId, number>;
   selectedHealPotion: HealPotionId;
+  soundEnabled: boolean; // 全域音效開關（預設開啟）
+  screenShake: boolean; // 受擊鏡頭震動開關（預設開啟）
+  autoFireToggle: boolean; // 單擊切換自動連發（預設關閉）
+  swordQiColorId: SwordQiColorId; // 劍氣色彩自訂（預設青金靈芒）
   updatedAt: number;
 }
 
@@ -107,6 +113,10 @@ export function createDefaultSave(): SaveData {
       fury_powder: 0,
     },
     selectedHealPotion: 'small_heal',
+    soundEnabled: true,
+    screenShake: true,
+    autoFireToggle: false,
+    swordQiColorId: 'cyan_gold',
     updatedAt: Date.now(),
   };
 }
@@ -183,6 +193,18 @@ export function sanitizeSaveData(raw: unknown): SaveData {
   const selectedHealPotion: HealPotionId =
     obj.selectedHealPotion === 'great_heal' ? 'great_heal' : 'small_heal';
 
+  const soundEnabled =
+    typeof obj.soundEnabled === 'boolean' ? obj.soundEnabled : true;
+  const screenShake =
+    typeof obj.screenShake === 'boolean' ? obj.screenShake : true;
+  const autoFireToggle =
+    typeof obj.autoFireToggle === 'boolean' ? obj.autoFireToggle : false;
+  const swordQiColorId: SwordQiColorId =
+    typeof obj.swordQiColorId === 'string' &&
+    VALID_SWORD_QI_COLOR_IDS.has(obj.swordQiColorId)
+      ? (obj.swordQiColorId as SwordQiColorId)
+      : 'cyan_gold';
+
   return {
     version: 2,
     unlockedStage,
@@ -208,6 +230,10 @@ export function sanitizeSaveData(raw: unknown): SaveData {
       fury_powder: clampInt(rawPotions.fury_powder, 0, 999, 0),
     },
     selectedHealPotion,
+    soundEnabled,
+    screenShake,
+    autoFireToggle,
+    swordQiColorId,
     updatedAt: clampInt(obj.updatedAt, 0, 9_999_999_999_999, Date.now()),
   };
 }

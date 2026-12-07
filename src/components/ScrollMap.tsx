@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Backpack, Download, KeyRound, Shield, Volume2, VolumeX } from 'lucide-react';
+import { Backpack, Download, KeyRound, Settings, Shield } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
   OFFLINE_DOWNLOAD_FILENAME,
@@ -40,8 +40,7 @@ interface ScrollMapProps {
   onOpenBunkerMenu: () => void;
   onOpenHub: () => void;
   onOpenTransfer: () => void;
-  isMuted: boolean;
-  onToggleMute: () => void;
+  onOpenSettings: () => void;
   onHardReset: () => void;
 }
 
@@ -65,8 +64,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   onOpenBunkerMenu,
   onOpenHub,
   onOpenTransfer,
-  isMuted,
-  onToggleMute,
+  onOpenSettings,
   onHardReset,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -495,12 +493,12 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             )}
             <button
               type="button"
-              onClick={onToggleMute}
+              onClick={onOpenSettings}
               className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[#e6d5b2] bg-[#14100d]/85 border border-[#e8bc52]/30 hover:border-[#e8bc52]/70 transition-colors cursor-pointer whitespace-nowrap"
-              aria-label={isMuted ? '開啟音效' : '靜音'}
+              aria-label="開啟仙府設定"
             >
-              {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span>{isMuted ? '靜音' : '音效'}</span>
+              <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span>設定</span>
             </button>
           </div>
         </div>
@@ -585,11 +583,13 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             )}
             <button
               type="button"
-              onClick={onToggleMute}
-              className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
-              aria-label={isMuted ? '開啟音效' : '靜音'}
+              onClick={onOpenSettings}
+              className="flex items-center gap-1 px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer whitespace-nowrap"
+              aria-label="開啟仙府設定"
+              title="仙府設定"
             >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span className="hidden sm:inline">設定</span>
             </button>
           </div>
         </header>

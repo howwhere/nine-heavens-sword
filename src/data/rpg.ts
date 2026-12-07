@@ -575,4 +575,258 @@ export function getBunkerBossAttack(hpStatPoints: number): number {
   return Number((getBunkerEnemyAttack(hpStatPoints) * 1.5).toFixed(1));
 }
 
+// ============================================================================
+// 仙府設定：劍氣色彩自訂（6 種高對比流光）與戰鬥即時設定
+// ============================================================================
+
+export type SwordQiColorId =
+  | 'cyan_gold'
+  | 'crimson_flame'
+  | 'purple_thunder'
+  | 'jade_light'
+  | 'gengjin_edge'
+  | 'glaze_ice';
+
+export interface SwordQiColorDef {
+  id: SwordQiColorId;
+  name: string;
+  edgeHex: string;
+  coreHex: string;
+  edgeColor: number;
+  coreColor: number;
+  subtitle: string;
+}
+
+export const SWORD_QI_COLORS: SwordQiColorDef[] = [
+  {
+    id: 'cyan_gold',
+    name: '青金靈芒',
+    edgeHex: '#4EE2EC',
+    coreHex: '#FFFDE8',
+    edgeColor: 0x4ee2ec,
+    coreColor: 0xfffde8,
+    subtitle: '預設・清越靈光',
+  },
+  {
+    id: 'crimson_flame',
+    name: '赤霄烈焰',
+    edgeHex: '#FF3B1F',
+    coreHex: '#FFE600',
+    edgeColor: 0xff3b1f,
+    coreColor: 0xffe600,
+    subtitle: '熾烈・離火焚邪',
+  },
+  {
+    id: 'purple_thunder',
+    name: '紫電天雷',
+    edgeHex: '#C84BFF',
+    coreHex: '#FFFFFF',
+    edgeColor: 0xc84bff,
+    coreColor: 0xffffff,
+    subtitle: '凌厲・九霄奔雷',
+  },
+  {
+    id: 'jade_light',
+    name: '翠玉仙光',
+    edgeHex: '#10F57A',
+    coreHex: '#E8FFF0',
+    edgeColor: 0x10f57a,
+    coreColor: 0xe8fff0,
+    subtitle: '空靈・蓬萊碧芒',
+  },
+  {
+    id: 'gengjin_edge',
+    name: '庚金神鋒',
+    edgeHex: '#FFD000',
+    coreHex: '#FFFFFF',
+    edgeColor: 0xffd000,
+    coreColor: 0xffffff,
+    subtitle: '威嚴・破陣金芒',
+  },
+  {
+    id: 'glaze_ice',
+    name: '琉璃冰魄',
+    edgeHex: '#1E90FF',
+    coreHex: '#E0F7FF',
+    edgeColor: 0x1e90ff,
+    coreColor: 0xe0f7ff,
+    subtitle: '凜冽・玄冰寒鋒',
+  },
+];
+
+export const VALID_SWORD_QI_COLOR_IDS = new Set<string>(
+  SWORD_QI_COLORS.map((c) => c.id),
+);
+
+export function getSwordQiColorDef(id: SwordQiColorId | string): SwordQiColorDef {
+  return SWORD_QI_COLORS.find((c) => c.id === id) ?? SWORD_QI_COLORS[0];
+}
+
+export interface BattleRuntimeSettings {
+  screenShake: boolean;
+  autoFireToggle: boolean;
+  swordQiColorId: SwordQiColorId;
+}
+
+// ============================================================================
+// 高對比視覺分離系統：九關互補敵人色盤與敵方妖氣彈霓虹配色
+// ============================================================================
+
+export interface StageEnemyPalette {
+  stageId: number;
+  primary: number; // 主甲／軀幹高飽和色
+  secondary: number; // 副甲／紋飾／符文色
+  eyeGlow: number; // 雙眸／核心發光色
+  isDarkStage: boolean; // 暗夜／黑雷關卡啟用亮色逆光描邊
+  outlineColor: number; // 雙向描邊色
+  outlineBoost: number; // 額外描邊厚度加成
+  ringColor: number; // 腳下／懸空高對比妖陣光環色
+  ringOpacity: number;
+}
+
+export const STAGE_ENEMY_PALETTES: Record<number, StageEnemyPalette> = {
+  1: {
+    stageId: 1,
+    primary: 0xd92b2b, // 硃砂赤紅
+    secondary: 0xf2b84b, // 泥金甲
+    eyeGlow: 0xffe46b,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0xff2b2b,
+    ringOpacity: 0.82,
+  },
+  2: {
+    stageId: 2,
+    primary: 0xe84a1a, // 熾焰橙紅
+    secondary: 0x2a1838, // 暗紫紋
+    eyeGlow: 0xffd166,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0xff5a1f,
+    ringOpacity: 0.82,
+  },
+  3: {
+    stageId: 3,
+    primary: 0x1d8fe1, // 幽藍鬼青
+    secondary: 0xe2f1ff, // 亮銀符
+    eyeGlow: 0x7ef2ff,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0x22b8ff,
+    ringOpacity: 0.84,
+  },
+  4: {
+    stageId: 4,
+    primary: 0xff4d2a, // 熾紅火甲
+    secondary: 0xffd54f, // 耀金眸／紋
+    eyeGlow: 0xfff08a,
+    isDarkStage: true,
+    outlineColor: 0x00ffb3, // 暗夜亮青綠逆光描邊
+    outlineBoost: 0.045,
+    ringColor: 0x00ffb3,
+    ringOpacity: 0.88,
+  },
+  5: {
+    stageId: 5,
+    primary: 0x4b2299, // 深靛紫甲
+    secondary: 0x29f2e4, // 螢光青
+    eyeGlow: 0x4effef,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0x29f2e4,
+    ringOpacity: 0.84,
+  },
+  6: {
+    stageId: 6,
+    primary: 0x1f1629, // 玄墨黑紫
+    secondary: 0xd62828, // 硃砂紅
+    eyeGlow: 0xff4b4b,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0xff2a3c,
+    ringOpacity: 0.84,
+  },
+  7: {
+    stageId: 7,
+    primary: 0x181524, // 深玄黑鎧
+    secondary: 0x9d4edd, // 雷電紫
+    eyeGlow: 0xe0aaff,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0xb967ff,
+    ringOpacity: 0.84,
+  },
+  8: {
+    stageId: 8,
+    primary: 0xb8142c, // 深緋赤紅
+    secondary: 0x141018, // 墨影黑
+    eyeGlow: 0xff6b81,
+    isDarkStage: false,
+    outlineColor: 0x0a0808,
+    outlineBoost: 0.04,
+    ringColor: 0xff1e56,
+    ringOpacity: 0.84,
+  },
+  9: {
+    stageId: 9,
+    primary: 0xff2a2a, // 熾烈赤金
+    secondary: 0x00f0ff, // 亮青電弧
+    eyeGlow: 0xffe45c,
+    isDarkStage: true,
+    outlineColor: 0xffd54f, // 黑雷天巔耀金逆光描邊
+    outlineBoost: 0.048,
+    ringColor: 0x00f0ff,
+    ringOpacity: 0.9,
+  },
+};
+
+export function getStageEnemyPalette(stageId: number): StageEnemyPalette {
+  return STAGE_ENEMY_PALETTES[stageId] ?? STAGE_ENEMY_PALETTES[1];
+}
+
+/**
+ * 敵方妖氣彈高對比霓虹外殼色（碰撞判定半徑保持原狀：普通 0.18、魔王 0.28）
+ * - 明亮關卡（1,2,3,5,6,7,8）：霓虹洋紅 #FF1E7A
+ * - 暗夜第 4 關（幽冥渡口）：霓虹青綠 #00FFB3
+ * - 第 9 關（九重天巔）與所有魔王三連扇形彈：熾亮金橘 #FFAE00
+ */
+export function getEnemyOrbColor(stageId: number, isBoss = false): number {
+  if (isBoss || stageId === 9) return 0xffae00;
+  if (stageId === 4) return 0x00ffb3;
+  return 0xff1e7a;
+}
+
+// ============================================================================
+// 跳躍物理、連擊暴擊、魔王魔核破綻、秘境全破陣與洞府洗點常數
+// ============================================================================
+
+export const RESPEC_COST = 50; // 洞府洗髓重修消耗靈石
+
+export const JUMP_VEL_Y = 11.5; // 起跳初速度（units/s）
+export const JUMP_GRAVITY = 28.0; // 重力加速度（units/s²）
+export const JUMP_APEX_VEL_THRESHOLD = 1.8; // 滯空微停速度門檻
+export const JUMP_APEX_DURATION = 0.18; // 最高點半重力滯空上限（秒）
+export const JUMP_BUFFER_SEC = 0.1; // 落地前預輸入緩衝（秒）
+
+export const COMBO_STEP = 10; // 每 10 連擊提升一階暴擊率
+export const COMBO_CRIT_PER_STEP = 0.15; // 每階 +15% 暴擊率
+export const CRIT_DAMAGE_MULT = 1.8; // 暴擊傷害倍率
+
+export const BOSS_CORE_WINDUP_SEC = 0.78; // 魔王蓄力／魔核暴露視窗（秒）
+export const BOSS_CORE_DAMAGE_MULT = 3.0; // 擊中魔王暴露魔核傷害倍率
+
+export const BUNKER_BREAK_VULN_SEC = 3.0; // 秘境全破陣易傷持續時間（秒）
+export const BUNKER_BREAK_VULN_MULT = 1.2; // 秘境全破陣額外 +20% 易傷倍率
+
+export function computeComboCritChance(combo: number): number {
+  if (combo < COMBO_STEP) return 0;
+  return Math.min(1, Math.floor(combo / COMBO_STEP) * COMBO_CRIT_PER_STEP);
+}
+
 

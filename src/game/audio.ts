@@ -516,6 +516,114 @@ class SoundEngine {
       noise.stop(now + 0.07);
     }
   }
+
+  /** 御空跳躍輕盈步風聲 */
+  public playJump(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(2.6, now);
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(1950, now + 0.14);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.095, now + 0.02);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.2);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.13);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.048, now + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.0008, now + 0.15);
+    osc.connect(og);
+    og.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** 連擊暴擊清脆金鳴聲 */
+  public playCritHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const freqs = [987.77, 1479.98];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, now + idx * 0.018);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.16, now + 0.12);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.018);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.075 : 0.055, now + idx * 0.018 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + idx * 0.018);
+      osc.stop(now + 0.2);
+    });
+  }
+
+  /** 魔王魔核破綻三倍擊破聲 */
+  public playCoreBreak(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [587.33, 880, 1174.66, 1760].forEach((f, idx) => {
+      const t = now + idx * 0.025;
+      const osc = ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.095, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.34);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  /** 秘境九座掩體全破陣震鳴鐘聲 */
+  public playAllCoversBroken(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [196, 293.66, 392, 587.33, 783.99].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = idx < 2 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.linearRampToValueAtTime(f * 0.992, now + 1.15);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.18 : 0.08, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0006, now + 1.25);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.3);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();
+

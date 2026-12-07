@@ -5,11 +5,10 @@ import {
   KeyRound,
   Plus,
   RotateCcw,
+  Settings,
   Shield,
   Sparkles,
   Sword,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import {
   ARMORS,
@@ -19,15 +18,18 @@ import {
   HP_PER_STAT_POINT,
   POTIONS,
   QI_WIDTH_SPECS,
+  RESPEC_COST,
   WEAPONS,
   computeDerivedStats,
   getArmorDef,
   getExpForNextLevel,
+  getSwordQiColorDef,
   getWeaponDef,
   type ArmorDef,
   type ArmorId,
   type HealPotionId,
   type PotionId,
+  type SwordQiColorDef,
   type WeaponDef,
   type WeaponId,
 } from '../data/rpg';
@@ -58,12 +60,12 @@ interface CharacterHubProps {
   selectedStage: number;
   pendingAscendFrom: number | null;
   lastClearReward: LastClearReward | null;
-  isMuted: boolean;
-  onToggleMute: () => void;
+  onOpenSettings: () => void;
   onContinueAscend: () => void;
   onReturnMap: () => void;
   onEnterStage: (stageId: number) => void;
   onAllocateStat: (stat: 'hp' | 'spirit', amount: number) => void;
+  onRespecStats: () => void;
   onEquipWeapon: (id: WeaponId) => void;
   onEquipArmor: (id: ArmorId) => void;
   onSelectHealPotion: (id: HealPotionId) => void;
@@ -93,10 +95,11 @@ function createPreviewShadowTexture(): THREE.CanvasTexture {
 }
 
 /** Interactive 3D rotating preview showing the hand-inked swordsman with live Socket gear. */
-const HeroPreview3D: React.FC<{ weapon: WeaponDef; armor: ArmorDef }> = ({
-  weapon,
-  armor,
-}) => {
+const HeroPreview3D: React.FC<{
+  weapon: WeaponDef;
+  armor: ArmorDef;
+  qiColor: SwordQiColorDef;
+}> = ({ weapon, armor, qiColor }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<SwordsmanRig | null>(null);
   const yawRef = useRef<number>(0.18); // slight heroic rear-3/4 angle showcasing sword & back halo
@@ -110,8 +113,10 @@ const HeroPreview3D: React.FC<{ weapon: WeaponDef; armor: ArmorDef }> = ({
 
   const weaponRef = useRef(weapon);
   const armorRef = useRef(armor);
+  const qiColorRef = useRef(qiColor);
   weaponRef.current = weapon;
   armorRef.current = armor;
+  qiColorRef.current = qiColor;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -213,7 +218,12 @@ const HeroPreview3D: React.FC<{ weapon: WeaponDef; armor: ArmorDef }> = ({
     const shadowTex = createPreviewShadowTexture();
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const rig = createSwordsman(shadowTex, maxAniso);
-    applySwordsmanEquipment(rig, weaponRef.current, armorRef.current);
+    applySwordsmanEquipment(
+      rig,
+      weaponRef.current,
+      armorRef.current,
+      qiColorRef.current,
+    );
     // Heroic raised angled sword posture showcasing blade length & glow clearly
     rig.swordPivot.position.set(0.92, 1.58, -0.02);
     rig.swordPivot.rotation.set(-0.62, 0.58, 0.18);
@@ -315,12 +325,12 @@ const HeroPreview3D: React.FC<{ weapon: WeaponDef; armor: ArmorDef }> = ({
     };
   }, []);
 
-  // Live-update Socket equipment whenever player swaps weapon or armor
+  // Live-update Socket equipment & sword-qi tint whenever player swaps gear or settings
   useEffect(() => {
     if (rigRef.current) {
-      applySwordsmanEquipment(rigRef.current, weapon, armor);
+      applySwordsmanEquipment(rigRef.current, weapon, armor, qiColor);
     }
-  }, [weapon, armor]);
+  }, [weapon, armor, qiColor]);
 
   return (
     <div className="flex flex-col h-full bg-[#211a13] border-2 border-[#7b6236] shadow-inner">
@@ -405,12 +415,12 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
   selectedStage,
   pendingAscendFrom,
   lastClearReward,
-  isMuted,
-  onToggleMute,
+  onOpenSettings,
   onContinueAscend,
   onReturnMap,
   onEnterStage,
   onAllocateStat,
+  onRespecStats,
   onEquipWeapon,
   onEquipArmor,
   onSelectHealPotion,
@@ -421,6 +431,7 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
 }) => {
   const [tab, setTab] = useState<HubTab>('stats');
   const [shopSubTab, setShopSubTab] = useState<ShopSubTab>('weapon');
+  const [confirmRespec, setConfirmRespec] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -474,14 +485,34 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
     [saveData.ownedArmors],
   );
 
+  const qiColor = useMemo(
+    () => getSwordQiColorDef(saveData.swordQiColorId),
+    [saveData.swordQiColorId],
+  );
+  const totalAllocatedPoints = saveData.hpPoints + saveData.spiritPoints;
+  const canRespec =
+    totalAllocatedPoints > 0 && saveData.spiritStones >= RESPEC_COST;
+
   const handleStatAdd = (stat: 'hp' | 'spirit', amount: number) => {
     if (saveData.statPoints < amount) return;
+    setConfirmRespec(false);
     soundEngine.playPurchase();
     onAllocateStat(stat, amount);
     flashToast(
       stat === 'hp'
         ? `氣血 +${amount}（最大氣血 +${amount * HP_PER_STAT_POINT}，氣血已回滿）`
         : `靈力 +${amount}（劍氣攻擊力 +${amount * ATTACK_PER_STAT_POINT}）`,
+    );
+  };
+
+  const handleConfirmRespec = () => {
+    if (!canRespec) return;
+    const refunded = totalAllocatedPoints;
+    setConfirmRespec(false);
+    soundEngine.playPurchase();
+    onRespecStats();
+    flashToast(
+      `洗髓重修完成：消耗 ${RESPEC_COST} 靈石，返還 ${refunded} 點潛能，秘境妖魔數值已同步重算`,
     );
   };
 
@@ -496,9 +527,14 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
             </span>
           </div>
           <div>
-            <h1 className="font-brush text-2xl sm:text-3xl leading-none text-[#f4e5c3] tracking-[0.16em]">
-              洞府整備
-            </h1>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h1 className="font-brush text-2xl sm:text-3xl leading-none text-[#f4e5c3] tracking-[0.16em]">
+                洞府整備
+              </h1>
+              <span className="text-[11px] text-[#bfa77c] tracking-[0.12em]">
+                靈台已銘刻（進度已自動保存）
+              </span>
+            </div>
             <div className="text-[11.5px] text-[#cbb68e] tracking-[0.12em] mt-1 tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5">
               <span>修為 Lv.{saveData.level}</span>
               <span className="text-[#f4c856] font-semibold">
@@ -524,16 +560,12 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
           </button>
           <button
             type="button"
-            onClick={onToggleMute}
-            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            aria-label={isMuted ? '開啟音效' : '靜音'}
+            onClick={onOpenSettings}
+            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            aria-label="開啟仙府設定"
           >
-            {isMuted ? (
-              <VolumeX className="w-3.5 h-3.5" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
+            <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span>設定</span>
           </button>
           {pendingAscendFrom !== null ? (
             <button
@@ -773,6 +805,51 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                     )}
                   </div>
                 </div>
+                {/* 洗髓重修（50 靈石返還所有已分配潛能點） */}
+                <div className="p-3 bg-[#e9dcbf] border border-[#8e7445]/60 flex flex-wrap items-center justify-between gap-2.5">
+                  <div>
+                    <div className="text-xs font-bold tracking-[0.14em] text-[#2a2117] flex items-center gap-2">
+                      <RotateCcw className="w-3.5 h-3.5 text-[#8c231c]" />
+                      <span>洗髓重修（重置加點）</span>
+                      <span className="text-[11px] font-semibold text-[#8a5d1c] tabular-nums">
+                        消耗 {RESPEC_COST} 靈石
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5e4e3a] mt-0.5 tabular-nums">
+                      {totalAllocatedPoints > 0
+                        ? `可返還已投 ${totalAllocatedPoints} 點潛能（氣血 ${saveData.hpPoints} + 靈力 ${saveData.spiritPoints}），並重算秘境動態數值`
+                        : '尚未分配任何氣血或靈力潛能點'}
+                    </p>
+                  </div>
+
+                  {!confirmRespec ? (
+                    <button
+                      type="button"
+                      disabled={!canRespec}
+                      onClick={() => setConfirmRespec(true)}
+                      className="px-3 py-1.5 text-xs font-bold tracking-[0.12em] bg-[#241d15] text-[#f5e7c6] border border-[#a8823c] hover:bg-[#352a1e] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                    >
+                      洗髓重修
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleConfirmRespec}
+                        className="vermilion-brush-btn px-3 py-1.5 text-xs font-bold tracking-[0.1em] cursor-pointer whitespace-nowrap"
+                      >
+                        確認花 {RESPEC_COST} 石
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRespec(false)}
+                        className="px-2.5 py-1.5 text-xs font-semibold bg-[#f4ead2] text-[#3a2f22] border border-[#8e7445] hover:bg-[#ead9b6] cursor-pointer whitespace-nowrap"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -851,7 +928,11 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
           <section className="parchment-panel p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left: Real-time 3D rotatable preview */}
             <div className="lg:col-span-5 flex flex-col">
-              <HeroPreview3D weapon={derived.weapon} armor={derived.armor} />
+              <HeroPreview3D
+                weapon={derived.weapon}
+                armor={derived.armor}
+                qiColor={qiColor}
+              />
             </div>
 
             {/* Right: Weapon Slot, Armor Slot, Potion Pouch */}

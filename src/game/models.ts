@@ -2,9 +2,16 @@ import * as THREE from 'three';
 import type { StageConfig } from '../data/stages';
 import {
   QI_WIDTH_SPECS,
+  getStageEnemyPalette,
   type ArmorDef,
+  type SwordQiColorDef,
   type WeaponDef,
 } from '../data/rpg';
+import {
+  STAGE_BACKDROP_BRIGHTNESS,
+  getBunkerBackdropConfig,
+  getStageBackgroundUrl,
+} from '../data/bunkerBackdrops';
 import type { BattleTextureSet } from './textures';
 import { createHeroSpriteTextures } from './heroSprite';
 
@@ -20,18 +27,36 @@ export function groundHeightAt(z: number): number {
   return (5.5 - z) * 0.125;
 }
 
-/** Shared ink outline material for bold calligraphic silhouettes in 3D space. */
+/** Shared ink outline materials (cached by color hex for bidirectional light/dark outlines). */
 const INK_OUTLINE_MAT = new THREE.MeshBasicMaterial({
   color: 0x1a1714,
   side: THREE.BackSide,
 });
 INK_OUTLINE_MAT.userData.shared = true;
 
+const outlineMatCache = new Map<number, THREE.MeshBasicMaterial>([
+  [0x1a1714, INK_OUTLINE_MAT],
+]);
+
+function getCachedOutlineMat(colorHex: number): THREE.MeshBasicMaterial {
+  const existing = outlineMatCache.get(colorHex);
+  if (existing) return existing;
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    side: THREE.BackSide,
+    fog: false,
+  });
+  mat.userData.shared = true;
+  outlineMatCache.set(colorHex, mat);
+  return mat;
+}
+
 function addInkOutline(
   mesh: THREE.Mesh,
   thickness = 1.055,
+  mat: THREE.MeshBasicMaterial = INK_OUTLINE_MAT,
 ): THREE.Mesh {
-  const outline = new THREE.Mesh(mesh.geometry, INK_OUTLINE_MAT);
+  const outline = new THREE.Mesh(mesh.geometry, mat);
   outline.scale.setScalar(thickness);
   mesh.add(outline);
   return outline;
@@ -39,6 +64,8 @@ function addInkOutline(
 
 export interface SwordsmanRig {
   root: THREE.Group;
+  shadow: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
   body: THREE.Group;
   bodyMat: THREE.MeshBasicMaterial;
   robeLeft: THREE.Mesh;
@@ -99,15 +126,13 @@ export function createSwordsman(
   const heroTex = createHeroSpriteTextures(maxAnisotropy);
 
   // Ground contact shadow aligned under wide martial stance
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.15, 1.85),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.56,
-    }),
-  );
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.56,
+  });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 1.85), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.set(-0.08, 0.03, 0.05);
   root.add(shadow);
@@ -304,6 +329,8 @@ export function createSwordsman(
 
   return {
     root,
+    shadow,
+    shadowMat,
     body,
     bodyMat,
     robeLeft,
@@ -421,8 +448,15 @@ export function applySwordsmanEquipment(
   rig: SwordsmanRig,
   weapon: WeaponDef,
   armor: ArmorDef,
+  qiColor?: SwordQiColorDef,
 ): void {
   // 1. Weapon Socket: blade length, emissive spectrum, crossguard & starburst tint
+  // When user chooses a custom sword-qi color preset, sync right-hand blade glow & starburst live
+  const edgeTint = qiColor ? qiColor.edgeColor : weapon.bladeEmissive;
+  const coreTint = qiColor ? qiColor.coreColor : weapon.bladeColor;
+  const auraTint = qiColor ? qiColor.edgeColor : weapon.auraColor;
+  const starTint = qiColor ? qiColor.coreColor : weapon.starTint;
+
   const lenScale = weapon.bladeLength / 2.05;
   const widthScale = 1 + (lenScale - 1) * 0.55;
   rig.swordBlade.scale.set(widthScale, 1, lenScale);
@@ -432,25 +466,30 @@ export function applySwordsmanEquipment(
 
   rig.edgeGlow.scale.set(1 + (lenScale - 1) * 0.85, 1, lenScale * 1.04);
   rig.edgeGlow.position.z = 0.08 + weapon.bladeLength * 0.52;
-  rig.edgeGlowMat.color.setHex(weapon.bladeEmissive);
+  rig.edgeGlowMat.color.setHex(edgeTint);
   rig.edgeGlowMat.opacity = weapon.isTaiji
-    ? 0.65
+    ? 0.72
     : weapon.id === 'qingfeng'
-      ? 0.45
-      : 0.58;
+      ? 0.54
+      : 0.64;
 
   rig.taijiRibbon.visible = Boolean(weapon.isTaiji);
   if (weapon.isTaiji) {
     rig.taijiRibbon.scale.set(1.28, 1, lenScale * 1.07);
     rig.taijiRibbon.position.z = 0.08 + weapon.bladeLength * 0.54;
+    if (qiColor && (rig.taijiRibbon.material as THREE.MeshBasicMaterial).color) {
+      (rig.taijiRibbon.material as THREE.MeshBasicMaterial).color.setHex(
+        qiColor.coreColor,
+      );
+    }
   }
 
-  rig.bladeMat.color.setHex(weapon.bladeColor);
-  rig.bladeMat.emissive.setHex(weapon.bladeEmissive);
-  rig.bladeMat.emissiveIntensity = weapon.bladeEmissiveIntensity;
+  rig.bladeMat.color.setHex(coreTint);
+  rig.bladeMat.emissive.setHex(edgeTint);
+  rig.bladeMat.emissiveIntensity = Math.max(weapon.bladeEmissiveIntensity, 1.15);
   rig.guardMat.color.setHex(weapon.guardColor);
-  rig.swordAuraMat.color.setHex(weapon.auraColor);
-  rig.hiltStarMat.color.setHex(weapon.starTint);
+  rig.swordAuraMat.color.setHex(auraTint);
+  rig.hiltStarMat.color.setHex(starTint);
 
   // 2. Armor Socket: subtle ink-friendly robe tint
   rig.bodyMat.color.setHex(armor.robeTint);
@@ -701,55 +740,274 @@ export function createSpiritStoneMesh(variant = 0): THREE.Mesh {
 interface SharedEnemyOrbGeos {
   core: THREE.SphereGeometry;
   shell: THREE.SphereGeometry;
+  halo: THREE.SphereGeometry;
   ring: THREE.TorusGeometry;
+  trailH: THREE.PlaneGeometry;
+  trailV: THREE.PlaneGeometry;
+  trailTex: THREE.CanvasTexture;
   inkRingMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
 }
 
 let cachedEnemyOrbGeos: SharedEnemyOrbGeos | null = null;
+const cachedOrbColorMats = new Map<
+  number,
+  {
+    shell: THREE.MeshBasicMaterial;
+    halo: THREE.MeshBasicMaterial;
+    trail: THREE.MeshBasicMaterial;
+  }
+>();
+
+function createOrbTrailTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 64, 128);
+    // Top (y=0) is head touching orb, bottom (y=128) fades to transparent point
+    const lenGrad = ctx.createLinearGradient(0, 0, 0, 128);
+    lenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    lenGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.62)');
+    lenGrad.addColorStop(0.7, 'rgba(255, 255, 255, 0.18)');
+    lenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+    ctx.beginPath();
+    ctx.moveTo(4, 0);
+    ctx.lineTo(60, 0);
+    ctx.lineTo(35, 128);
+    ctx.lineTo(29, 128);
+    ctx.closePath();
+    ctx.fillStyle = lenGrad;
+    ctx.fill();
+
+    // Hot white inner streak down center
+    const coreGrad = ctx.createLinearGradient(0, 0, 0, 100);
+    coreGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.lineTo(42, 0);
+    ctx.lineTo(33, 100);
+    ctx.lineTo(31, 100);
+    ctx.closePath();
+    ctx.fillStyle = coreGrad;
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function getSharedEnemyOrbGeos(): SharedEnemyOrbGeos {
   if (cachedEnemyOrbGeos) return cachedEnemyOrbGeos;
-  // Compact half-size high-contrast enemy ranged orb
-  const core = new THREE.SphereGeometry(0.11, 10, 8);
+  // Compact orb body (collision radius remains exact: normal 0.18, boss 0.28)
+  const core = new THREE.SphereGeometry(0.115, 10, 8);
   core.userData.shared = true;
-  const shell = new THREE.SphereGeometry(0.18, 10, 8);
+  const shell = new THREE.SphereGeometry(0.185, 12, 10);
   shell.userData.shared = true;
-  const ring = new THREE.TorusGeometry(0.21, 0.032, 6, 16);
+  // Purely visual additive luminous halo around the orb
+  const halo = new THREE.SphereGeometry(0.36, 10, 8);
+  halo.userData.shared = true;
+  // Thickened dark ink outer ring (#0A080C) for sharp pop over pale ink backgrounds
+  const ring = new THREE.TorusGeometry(0.225, 0.055, 6, 18);
   ring.userData.shared = true;
-  const inkRingMat = new THREE.MeshBasicMaterial({ color: 0x161210 });
+
+  // 1.4-unit tapered gradient flight trail extending backward along local -Z
+  const trailLen = 1.4;
+  const trailH = new THREE.PlaneGeometry(0.4, trailLen);
+  trailH.rotateX(-Math.PI / 2); // +Y(top) -> -Z? check: rotateX(+PI/2) puts top(v=1) at +Z=0
+  trailH.rotateX(Math.PI); // top (v=1, wide) at +Z = +0.7, tip (v=0) at -Z = -0.7
+  trailH.translate(0, 0, -trailLen * 0.5 - 0.04);
+  trailH.userData.shared = true;
+
+  const trailV = trailH.clone();
+  trailV.rotateZ(Math.PI / 2);
+  trailV.userData.shared = true;
+
+  const trailTex = createOrbTrailTexture();
+  const inkRingMat = new THREE.MeshBasicMaterial({
+    color: 0x0a080c,
+    fog: false,
+  });
   inkRingMat.userData.shared = true;
-  cachedEnemyOrbGeos = { core, shell, ring, inkRingMat };
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    fog: false,
+  });
+  coreMat.userData.shared = true;
+
+  cachedEnemyOrbGeos = {
+    core,
+    shell,
+    halo,
+    ring,
+    trailH,
+    trailV,
+    trailTex,
+    inkRingMat,
+    coreMat,
+  };
   return cachedEnemyOrbGeos;
 }
 
+function getCachedOrbColorMats(colorHex: number, trailTex: THREE.CanvasTexture) {
+  const existing = cachedOrbColorMats.get(colorHex);
+  if (existing) return existing;
+  const shell = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.94,
+    fog: false,
+  });
+  shell.userData.shared = true;
+  const halo = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  halo.userData.shared = true;
+  const trail = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    map: trailTex,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  trail.userData.shared = true;
+  const bundle = { shell, halo, trail };
+  cachedOrbColorMats.set(colorHex, bundle);
+  return bundle;
+}
+
 /**
- * Builds a compact half-size high-contrast demonic ranged attack orb (妖氣彈)
- * with a dark ink ring for clarity against both bright rice-paper and dark skies.
+ * Builds a high-contrast neon demonic ranged attack orb (妖氣彈):
+ * - Pure white #FFFFFF hot core + neon outer shell + thick #0A080C ink ring
+ * - Purely visual translucent additive glow halo
+ * - 1.4-unit tapered gradient flight trail streaming along local -Z
+ * (Callers keep exact collision radius: normal 0.18, Boss 0.28.)
  */
 export function createEnemyProjectile(
   colorHex: number,
   isBoss: boolean,
 ): THREE.Group {
-  const { core, shell, ring, inkRingMat } = getSharedEnemyOrbGeos();
+  const { core, shell, halo, ring, trailH, trailV, trailTex, inkRingMat, coreMat } =
+    getSharedEnemyOrbGeos();
+  const mats = getCachedOrbColorMats(colorHex, trailTex);
   const g = new THREE.Group();
 
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: isBoss ? 0xffe4b8 : 0xfff0d4,
-  });
-  const shellMat = new THREE.MeshBasicMaterial({
-    color: colorHex,
-    transparent: true,
-    opacity: 0.9,
-  });
-
   g.add(new THREE.Mesh(core, coreMat));
-  g.add(new THREE.Mesh(shell, shellMat));
+  g.add(new THREE.Mesh(shell, mats.shell));
   g.add(new THREE.Mesh(ring, inkRingMat));
+  const ringCross = new THREE.Mesh(ring, inkRingMat);
+  ringCross.rotation.y = Math.PI * 0.5;
+  g.add(ringCross);
+  g.add(new THREE.Mesh(halo, mats.halo));
+  g.add(new THREE.Mesh(trailH, mats.trail));
+  g.add(new THREE.Mesh(trailV, mats.trail));
 
   if (isBoss) {
     g.scale.setScalar(1.38);
   }
   return g;
+}
+
+/**
+ * Loads the stage-specific hand-painted backdrop onto a large distant Three.js plane
+ * behind the ascending stairway (九天登仙 mode), with sRGB color space, LinearFilter,
+ * automatic parchment border UV crop, and 0.85 brightness dimming so foreground enemies
+ * and projectiles stand out sharply. Falls back silently to procedural sky on error.
+ */
+export function mountStageBackdropPlane(
+  scene: THREE.Scene,
+  stageId: number,
+): () => void {
+  let disposed = false;
+  let loadedTex: THREE.Texture | null = null;
+  let plane: THREE.Mesh | null = null;
+  let geo: THREE.PlaneGeometry | null = null;
+  let mat: THREE.MeshBasicMaterial | null = null;
+
+  const url = getStageBackgroundUrl(stageId);
+  const cfg = getBunkerBackdropConfig(stageId);
+  const loader = new THREE.TextureLoader();
+
+  loader.load(
+    url,
+    (tex) => {
+      if (disposed) {
+        tex.dispose();
+        return;
+      }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+
+      // Crop out any antique scroll roller / parchment frame via UV repeat & offset
+      const crop = cfg.crop;
+      const repX = Math.max(0.5, 1 - crop.left - crop.right);
+      const repY = Math.max(0.5, 1 - crop.top - crop.bottom);
+      tex.repeat.set(repX, repY);
+      tex.offset.set(crop.left, crop.bottom);
+      tex.needsUpdate = true;
+      loadedTex = tex;
+
+      const aspect =
+        tex.image && tex.image.width && tex.image.height
+          ? (tex.image.width * repX) / (tex.image.height * repY)
+          : 16 / 9;
+      const height = 98;
+      const width = Math.max(150, height * aspect);
+
+      geo = new THREE.PlaneGeometry(width, height);
+      mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        color: new THREE.Color(
+          STAGE_BACKDROP_BRIGHTNESS,
+          STAGE_BACKDROP_BRIGHTNESS,
+          STAGE_BACKDROP_BRIGHTNESS,
+        ),
+        fog: false,
+        depthWrite: false,
+      });
+      plane = new THREE.Mesh(geo, mat);
+      plane.position.set(0, 26, -78);
+      plane.renderOrder = -10;
+      scene.add(plane);
+    },
+    undefined,
+    () => {
+      // Missing/failed image: silently keep procedural distant scenery
+    },
+  );
+
+  return () => {
+    disposed = true;
+    if (plane) {
+      scene.remove(plane);
+      plane = null;
+    }
+    if (geo) {
+      geo.dispose();
+      geo = null;
+    }
+    if (mat) {
+      mat.dispose();
+      mat = null;
+    }
+    if (loadedTex) {
+      loadedTex.dispose();
+      loadedTex = null;
+    }
+  };
 }
 
 /**
@@ -1399,6 +1657,11 @@ export interface EnemyMeshBundle {
   hpBarBaseY: number;
   flashMaterials: THREE.MeshStandardMaterial[];
   halo?: THREE.Mesh;
+  demonRing?: THREE.Mesh;
+  bossCore?: THREE.Mesh;
+  bossCoreMat?: THREE.MeshBasicMaterial;
+  bossCoreRing?: THREE.Mesh;
+  bossCoreRingMat?: THREE.MeshBasicMaterial;
   leftArm?: THREE.Object3D;
   rightArm?: THREE.Object3D;
   leftWing?: THREE.Object3D;
@@ -1431,23 +1694,31 @@ export function createEnemyMesh(
     return m;
   };
 
+  const palette = getStageEnemyPalette(stage.id);
+  const enemyOutlineMat = getCachedOutlineMat(
+    isBoss ? 0xffd54f : palette.outlineColor,
+  );
+  const addEnemyOutline = (mesh: THREE.Mesh, baseThickness = 1.06) =>
+    addInkOutline(mesh, baseThickness + palette.outlineBoost, enemyOutlineMat);
+
   const primaryMat = regMat({
-    color: isBoss ? 0x181016 : stage.enemyPrimary,
-    roughness: isBoss ? 0.42 : 0.72,
-    metalness: isBoss ? 0.45 : stage.id >= 6 ? 0.38 : 0.12,
+    color: isBoss ? 0xb81414 : palette.primary,
+    roughness: isBoss ? 0.38 : 0.62,
+    metalness: isBoss ? 0.48 : stage.id >= 6 ? 0.36 : 0.14,
   });
   const secondaryMat = regMat({
-    color: isBoss ? 0x7d1919 : stage.enemySecondary,
-    roughness: 0.52,
-    metalness: stage.id >= 6 || isBoss ? 0.58 : 0.16,
+    color: isBoss ? 0x1a0e18 : palette.secondary,
+    roughness: 0.46,
+    metalness: stage.id >= 6 || isBoss ? 0.52 : 0.2,
   });
   const accentMat = regMat({
-    color: isBoss ? 0xf5ca54 : stage.enemyAccent,
-    roughness: 0.32,
-    metalness: 0.72,
+    color: isBoss ? 0xffd54f : palette.secondary,
+    roughness: 0.28,
+    metalness: 0.68,
   });
   const eyeMat = new THREE.MeshBasicMaterial({
-    color: isBoss ? 0xff3b2f : stage.enemyEye,
+    color: isBoss ? 0x00f0ff : palette.eyeGlow,
+    fog: false,
   });
 
   // Ground contact shadow
@@ -1470,33 +1741,56 @@ export function createEnemyMesh(
   let leftWing: THREE.Object3D | undefined;
   let rightWing: THREE.Object3D | undefined;
   let halo: THREE.Mesh | undefined;
+  let bossCore: THREE.Mesh | undefined;
+  let bossCoreMat: THREE.MeshBasicMaterial | undefined;
+  let bossCoreRing: THREE.Mesh | undefined;
+  let bossCoreRingMat: THREE.MeshBasicMaterial | undefined;
 
   if (isBoss) {
     // === FINAL BOSS: 九天魔尊 ===
     const lowerCloak = new THREE.Mesh(
       new THREE.ConeGeometry(0.92, 1.55, 8),
-      primaryMat,
+      secondaryMat,
     );
     lowerCloak.position.y = 0.78;
-    addInkOutline(lowerCloak, 1.05);
+    addEnemyOutline(lowerCloak, 1.055);
     body.add(lowerCloak);
 
     const torso = new THREE.Mesh(
       new THREE.CylinderGeometry(0.72, 0.46, 1.28, 8),
-      secondaryMat,
+      primaryMat,
     );
     torso.position.y = 1.75;
     torso.scale.set(1.22, 1, 0.78);
-    addInkOutline(torso, 1.05);
+    addEnemyOutline(torso, 1.055);
     body.add(torso);
 
-    // Ornate golden chest emblem & spiked pauldrons
-    const chestCore = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.28),
-      new THREE.MeshBasicMaterial({ color: 0xff5a36 }),
+    // Exposable glowing demonic chest core (魔核破綻 — blazes bright gold during Boss windup for 3× damage)
+    bossCoreMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      fog: false,
+    });
+    bossCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.34),
+      bossCoreMat,
     );
-    chestCore.position.set(0, 1.85, 0.5);
-    body.add(chestCore);
+    bossCore.position.set(0, 1.85, 0.56);
+    body.add(bossCore);
+
+    bossCoreRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffe45c,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    bossCoreRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.5, 0.068, 8, 24),
+      bossCoreRingMat,
+    );
+    bossCoreRing.position.set(0, 1.85, 0.58);
+    body.add(bossCoreRing);
 
     for (const s of [-1, 1]) {
       const pauldron = new THREE.Mesh(
@@ -1505,7 +1799,7 @@ export function createEnemyMesh(
       );
       pauldron.position.set(s * 0.92, 2.28, 0);
       pauldron.rotation.z = -s * 0.55;
-      addInkOutline(pauldron, 1.06);
+      addEnemyOutline(pauldron, 1.06);
       body.add(pauldron);
 
       const arm = new THREE.Group();
@@ -1534,7 +1828,7 @@ export function createEnemyMesh(
     // Demonic horned head & imperial crown
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42), primaryMat);
     head.position.set(0, 2.74, 0.08);
-    addInkOutline(head, 1.06);
+    addEnemyOutline(head, 1.06);
     body.add(head);
 
     for (const s of [-1, 1]) {
@@ -1578,13 +1872,13 @@ export function createEnemyMesh(
       const mat = isFox ? secondaryMat : primaryMat;
       const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 1.35), mat);
       torso.position.set(0, 0.82, 0);
-      addInkOutline(torso, 1.07);
+      addEnemyOutline(torso, 1.07);
       body.add(torso);
 
       const head = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.72, 6), mat);
       head.rotation.x = Math.PI / 2;
       head.position.set(0, 1.06, 0.86);
-      addInkOutline(head, 1.07);
+      addEnemyOutline(head, 1.07);
       body.add(head);
 
       for (const s of [-1, 1]) {
@@ -1623,7 +1917,7 @@ export function createEnemyMesh(
         isGhost ? primaryMat : secondaryMat,
       );
       lower.position.y = isGhost ? 0.76 : 0.48;
-      addInkOutline(lower, 1.06);
+      addEnemyOutline(lower, 1.06);
       body.add(lower);
 
       const torso = new THREE.Mesh(
@@ -1634,7 +1928,7 @@ export function createEnemyMesh(
       );
       torso.position.y = 1.42;
       torso.scale.set(1.12, 1, 0.78);
-      addInkOutline(torso, 1.06);
+      addEnemyOutline(torso, 1.06);
       body.add(torso);
 
       // Loincloth / vermilion sash accent (matching demons in game___3b4fe6ac.jfif!)
@@ -1653,7 +1947,7 @@ export function createEnemyMesh(
         isPuppet ? secondaryMat : primaryMat,
       );
       head.position.set(0, 2.2, 0.06);
-      addInkOutline(head, 1.07);
+      addEnemyOutline(head, 1.07);
       body.add(head);
 
       // Glowing fierce eyes facing player (+Z)
@@ -1670,7 +1964,7 @@ export function createEnemyMesh(
           new THREE.MeshStandardMaterial({ color: 0x26211c, roughness: 0.9 }),
         );
         hat.position.set(0, 2.52, 0.04);
-        addInkOutline(hat, 1.05);
+        addEnemyOutline(hat, 1.05);
         body.add(hat);
       } else if (isPuppet) {
         // Yellow-vermilion Taoist forehead talisman!
@@ -1711,7 +2005,7 @@ export function createEnemyMesh(
         );
         limb.position.y = -0.28;
         limb.rotation.x = isPuppet ? 1.45 : 0.4;
-        addInkOutline(limb, 1.07);
+        addEnemyOutline(limb, 1.07);
         arm.add(limb);
 
         if (s === 1 && !isPuppet && !isGhost) {
@@ -1768,7 +2062,7 @@ export function createEnemyMesh(
         mainBlade.rotation.z = -s * 1.18;
         mainBlade.rotation.y = -s * 0.28;
         mainBlade.position.set(s * 0.68, 0.16, -0.2);
-        addInkOutline(mainBlade, 1.07);
+        addEnemyOutline(mainBlade, 1.07);
         wingPivot.add(mainBlade);
 
         // Secondary lower pinion feather
@@ -1802,6 +2096,38 @@ export function createEnemyMesh(
       body.add(cloudRing);
     }
   }
+
+  // High-contrast glowing demon array ring at feet / hover base for instant silhouette separation
+  const demonRingOuter = isBoss ? 1.55 : isFlying ? 0.92 : 0.86;
+  const demonRingInner = isBoss ? 1.24 : isFlying ? 0.72 : 0.66;
+  const demonRing = new THREE.Mesh(
+    new THREE.RingGeometry(demonRingInner, demonRingOuter, 24),
+    new THREE.MeshBasicMaterial({
+      color: isBoss ? 0xffae00 : palette.ringColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: isBoss ? 0.9 : palette.ringOpacity,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  demonRing.rotation.x = -Math.PI / 2;
+  demonRing.position.set(0, isFlying ? 0.02 : 0.05, 0);
+  body.add(demonRing);
+
+  const demonRingInk = new THREE.Mesh(
+    new THREE.RingGeometry(demonRingOuter, demonRingOuter + (isBoss ? 0.14 : 0.1), 24),
+    new THREE.MeshBasicMaterial({
+      color: palette.isDarkStage ? 0xffffff : 0x0a0808,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: palette.isDarkStage ? 0.55 : 0.68,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  demonRingInk.position.z = -0.002;
+  demonRing.add(demonRingInk);
 
   body.scale.setScalar(scale);
 
@@ -1877,6 +2203,11 @@ export function createEnemyMesh(
     hpBarBaseY: barY,
     flashMaterials,
     halo,
+    demonRing,
+    bossCore,
+    bossCoreMat,
+    bossCoreRing,
+    bossCoreRingMat,
     leftArm,
     rightArm,
     leftWing,

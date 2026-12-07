@@ -69,17 +69,36 @@ async function run() {
 
   const embeddedBunkerBackdrops = {};
   let totalBgBytes = 0;
+  const overrideExts = [
+    { ext: 'jpg', mime: 'image/jpeg' },
+    { ext: 'jpeg', mime: 'image/jpeg' },
+    { ext: 'png', mime: 'image/png' },
+    { ext: 'webp', mime: 'image/webp' },
+    { ext: 'jfif', mime: 'image/jpeg' },
+  ];
   for (const [stageId, relPath] of Object.entries(bunkerBackdropFiles)) {
-    const absPath = path.resolve(rootDir, relPath);
-    if (!fs.existsSync(absPath)) {
-      throw new Error(`找不到第 ${stageId} 關背景圖素材：${absPath}`);
+    let chosenPath = path.resolve(rootDir, relPath);
+    let chosenMime = 'image/jpeg';
+    for (const candidate of overrideExts) {
+      const overrideAbs = path.resolve(
+        rootDir,
+        `src/assets/stages/stage_${stageId}.${candidate.ext}`,
+      );
+      if (fs.existsSync(overrideAbs)) {
+        chosenPath = overrideAbs;
+        chosenMime = candidate.mime;
+        break;
+      }
     }
-    const buf = fs.readFileSync(absPath);
+    if (!fs.existsSync(chosenPath)) {
+      throw new Error(`找不到第 ${stageId} 關背景圖素材：${chosenPath}`);
+    }
+    const buf = fs.readFileSync(chosenPath);
     totalBgBytes += buf.byteLength;
-    embeddedBunkerBackdrops[stageId] = `data:image/jpeg;base64,${buf.toString('base64')}`;
+    embeddedBunkerBackdrops[stageId] = `data:${chosenMime};base64,${buf.toString('base64')}`;
   }
   console.log(
-    `[offline-build] 已讀取 9 關秘境背景圖 (${(totalBgBytes / 1024 / 1024).toFixed(2)} MB)`,
+    `[offline-build] 已讀取 9 關專屬背景圖 (${(totalBgBytes / 1024 / 1024).toFixed(2)} MB)`,
   );
 
   fs.rmSync(tempOutDir, { recursive: true, force: true });

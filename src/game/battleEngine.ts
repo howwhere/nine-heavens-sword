@@ -2,11 +2,21 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { StageConfig } from '../data/stages';
 import {
+  BOSS_CORE_DAMAGE_MULT,
+  BOSS_CORE_WINDUP_SEC,
+  CRIT_DAMAGE_MULT,
   FURY_BUFF_DURATION,
+  JUMP_APEX_DURATION,
+  JUMP_APEX_VEL_THRESHOLD,
+  JUMP_BUFFER_SEC,
+  JUMP_GRAVITY,
+  JUMP_VEL_Y,
   QI_WIDTH_SPECS,
   buildStageFlyingFlags,
   buildStageSpeedMultipliers,
+  computeComboCritChance,
   computeReducedDamage,
+  getEnemyOrbColor,
   getPotionDef,
   getStageBaseEnemySpeed,
   getStageBossAttack,
@@ -14,11 +24,14 @@ import {
   getStageBossSpeed,
   getStageEnemyAttack,
   getStageEnemyHp,
+  getSwordQiColorDef,
   rollEnemyExp,
   rollEnemyStoneDrop,
   type ArmorDef,
+  type BattleRuntimeSettings,
   type HealPotionId,
   type PotionId,
+  type SwordQiColorDef,
   type WeaponDef,
 } from '../data/rpg';
 import { createBattleTextures, type BattleTextureSet } from './textures';
@@ -32,6 +45,7 @@ import {
   createSwordsman,
   detectSoftwareWebGL,
   groundHeightAt,
+  mountStageBackdropPlane,
   type EnemyMeshBundle,
   type SwordsmanRig,
   type WorldAnimatedHandles,
@@ -53,13 +67,14 @@ export interface BattlePlayerLoadout {
   qiWidthLevel: 1 | 2 | 3 | 4 | 5;
   potions: Record<PotionId, number>;
   selectedHealPotion: HealPotionId;
+  runtimeSettings?: BattleRuntimeSettings;
 }
 
 export interface FloatingDamageEvent {
   screenX: number;
   screenY: number;
   text: string;
-  kind: 'dmg' | 'crit' | 'heal' | 'playerDmg' | 'fury';
+  kind: 'dmg' | 'crit' | 'comboCrit' | 'weakpoint' | 'heal' | 'playerDmg' | 'fury';
 }
 
 export interface StageClearResult {
@@ -80,6 +95,7 @@ export interface BattleHudSnapshot {
   bossName: string;
   bossHp: number;
   bossMaxHp: number;
+  bossCoreExposed: boolean;
   furyTimer: number;
   furyDuration: number;
   stonesEarned: number;
@@ -88,6 +104,9 @@ export interface BattleHudSnapshot {
   selectedHealPotion: HealPotionId;
   qiWidthLevel: 1 | 2 | 3 | 4 | 5;
   effectiveAttack: number;
+  combo: number;
+  critChance: number;
+  autoFiring: boolean;
 }
 
 export interface CrosshairTelemetry {
@@ -233,6 +252,7 @@ export class BattleEngine {
   private envTex: THREE.Texture | null = null;
   private textures: BattleTextureSet;
   private worldHandles: WorldAnimatedHandles;
+  private disposeBackdrop: (() => void) | null = null;
   private swordsman: SwordsmanRig;
   private raycaster = new THREE.Raycaster();
 
@@ -245,6 +265,11 @@ export class BattleEngine {
   private emeraldSparkMat = new THREE.MeshBasicMaterial({ color: 0x39c08b, transparent: true });
   private bossSparkMat = new THREE.MeshBasicMaterial({ color: 0xff4e36, transparent: true });
 
+  // Runtime player settings (updatable live via ESC Settings modal)
+  private screenShake = true;
+  private autoFireToggle = false;
+  private swordQiColor: SwordQiColorDef = getSwordQiColorDef('cyan_gold');
+
   // Gameplay state
   private disposed = false;
   private paused = false;
@@ -255,6 +280,10 @@ export class BattleEngine {
 
   private playerX = 0;
   private playerVelX = 0;
+  private playerY = 0;
+  private playerVelY = 0;
+  private apexHangTimer = 0;
+  private jumpBufferTimer = 0;
   private moveLeft = false;
   private moveRight = false;
   private touchLeft = false;
@@ -263,12 +292,17 @@ export class BattleEngine {
   private pointerClientX = 0;
   private pointerClientY = 0;
   private isFiring = false;
-  private spaceFiring = false;
+  private autoFiring = false;
+  private mouseDownAt = 0;
+  private suppressHoldUntilUp = false;
   private fireTimer = 0;
   private slashIndex = 0;
   private swordRecoil = 0;
   private fireKick = 0;
   private shakeIntensity = 0;
+
+  private combo = 0;
+  private bossCoreWasExposed = false;
 
   private aimPoint = new THREE.Vector3(0, 2.2, -16);
   private lockedEnemyId: number | null = null;
@@ -425,12 +459,27 @@ export class BattleEngine {
     rimLight.position.set(-12, 14, -26);
     this.scene.add(rimLight);
 
-    // 5. Procedural textures, outdoor world, and hero swordsman
+    // 5. Procedural textures, outdoor world, 9-stage hand-painted backdrop plane, and hero swordsman
+    if (loadout.runtimeSettings) {
+      this.screenShake = loadout.runtimeSettings.screenShake;
+      this.autoFireToggle = loadout.runtimeSettings.autoFireToggle;
+      this.swordQiColor = getSwordQiColorDef(
+        loadout.runtimeSettings.swordQiColorId,
+      );
+      this.cyanSparkMat.color.setHex(this.swordQiColor.edgeColor);
+    }
+
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createBattleTextures(stage, maxAniso);
     this.worldHandles = buildStageWorld(this.scene, stage, this.textures);
+    this.disposeBackdrop = mountStageBackdropPlane(this.scene, stage.id);
     this.swordsman = createSwordsman(this.textures.shadow, maxAniso);
-    applySwordsmanEquipment(this.swordsman, loadout.weapon, loadout.armor);
+    applySwordsmanEquipment(
+      this.swordsman,
+      loadout.weapon,
+      loadout.armor,
+      this.swordQiColor,
+    );
     this.swordsman.root.scale.setScalar(HERO_SCALE);
     this.swordsman.root.position.set(0, groundHeightAt(PLAYER_Z), PLAYER_Z);
     this.scene.add(this.swordsman.root);
@@ -469,6 +518,47 @@ export class BattleEngine {
     this.emitHud();
     this.lastTime = performance.now();
     this.scheduleNextTick();
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.moveLeft = false;
+      this.moveRight = false;
+      this.touchLeft = false;
+      this.touchRight = false;
+      this.isFiring = false;
+      this.suppressHoldUntilUp = false;
+    } else {
+      this.lastTime = performance.now();
+    }
+  }
+
+  public updateSettings(settings: BattleRuntimeSettings): void {
+    this.screenShake = settings.screenShake;
+    if (!this.screenShake) {
+      this.shakeIntensity = 0;
+    }
+    const prevAuto = this.autoFireToggle;
+    this.autoFireToggle = settings.autoFireToggle;
+    if (prevAuto && !this.autoFireToggle && this.autoFiring) {
+      this.autoFiring = false;
+      this.emitHud();
+    }
+    this.swordQiColor = getSwordQiColorDef(settings.swordQiColorId);
+    this.cyanSparkMat.color.setHex(this.swordQiColor.edgeColor);
+    applySwordsmanEquipment(
+      this.swordsman,
+      this.loadout.weapon,
+      this.loadout.armor,
+      this.swordQiColor,
+    );
+  }
+
+  public triggerJump(): void {
+    if (this.ended || this.paused) return;
+    this.jumpBufferTimer = JUMP_BUFFER_SEC;
   }
 
   public setTouchMove(dir: 'left' | 'right', active: boolean): void {
@@ -552,13 +642,16 @@ export class BattleEngine {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    if (this.paused) return;
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
       this.moveLeft = true;
     } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
       this.moveRight = true;
     } else if (e.code === 'Space') {
       e.preventDefault();
-      this.spaceFiring = true;
+      if (!e.repeat) {
+        this.triggerJump();
+      }
     } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'Digit1')) {
       this.useHealPotion();
     } else if (!e.repeat && (e.code === 'KeyE' || e.code === 'Digit2')) {
@@ -571,8 +664,6 @@ export class BattleEngine {
       this.moveLeft = false;
     } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
       this.moveRight = false;
-    } else if (e.code === 'Space') {
-      this.spaceFiring = false;
     }
   }
 
@@ -587,6 +678,19 @@ export class BattleEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointerClientX = e.clientX - rect.left;
     this.pointerClientY = e.clientY - rect.top;
+
+    if (this.autoFireToggle) {
+      if (this.autoFiring) {
+        this.autoFiring = false;
+        this.isFiring = false;
+        this.suppressHoldUntilUp = true;
+        this.emitHud();
+        return;
+      }
+      this.mouseDownAt = performance.now();
+      this.suppressHoldUntilUp = false;
+    }
+
     this.isFiring = true;
     // Allow snappy instant first shot on click when cooldown is ready
     if (this.fireTimer <= 0) {
@@ -596,6 +700,22 @@ export class BattleEngine {
   }
 
   private onMouseUp(): void {
+    if (this.autoFireToggle) {
+      if (this.suppressHoldUntilUp) {
+        this.suppressHoldUntilUp = false;
+        this.isFiring = false;
+        return;
+      }
+      if (this.isFiring && !this.ended && !this.paused) {
+        const heldMs = performance.now() - this.mouseDownAt;
+        if (heldMs < 280) {
+          this.autoFiring = true;
+          this.isFiring = false;
+          this.emitHud();
+          return;
+        }
+      }
+    }
     this.isFiring = false;
   }
 
@@ -603,7 +723,7 @@ export class BattleEngine {
     this.moveLeft = false;
     this.moveRight = false;
     this.isFiring = false;
-    this.spaceFiring = false;
+    this.suppressHoldUntilUp = false;
   }
 
   private scheduleNextTick(): void {
@@ -720,8 +840,50 @@ export class BattleEngine {
       this.playerVelX = 0;
     }
 
+    // Ground-only aerial jump with 0.1s pre-input buffer & 0.18s apex half-gravity hang-time
+    if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+    }
     const baseY = groundHeightAt(PLAYER_Z);
-    this.swordsman.root.position.set(this.playerX, baseY, PLAYER_Z);
+    if (this.jumpBufferTimer > 0 && this.playerY <= 0.001 && this.playerVelY <= 0) {
+      this.jumpBufferTimer = 0;
+      this.playerY = 0;
+      this.playerVelY = JUMP_VEL_Y;
+      this.apexHangTimer = 0;
+      soundEngine.playJump();
+      _v1.set(this.playerX, baseY + 0.08, PLAYER_Z);
+      this.spawnGroundWindRing(_v1, 3.1, 0xa8f0f6);
+    }
+
+    if (this.playerY > 0 || this.playerVelY > 0) {
+      let g = JUMP_GRAVITY;
+      if (
+        Math.abs(this.playerVelY) < JUMP_APEX_VEL_THRESHOLD &&
+        this.apexHangTimer < JUMP_APEX_DURATION
+      ) {
+        g = JUMP_GRAVITY * 0.5;
+        this.apexHangTimer += dt;
+      }
+      this.playerVelY -= g * dt;
+      this.playerY += this.playerVelY * dt;
+      if (this.playerY <= 0) {
+        this.playerY = 0;
+        this.playerVelY = 0;
+        this.apexHangTimer = 0;
+      }
+    }
+
+    this.swordsman.root.position.set(
+      this.playerX,
+      baseY + this.playerY,
+      PLAYER_Z,
+    );
+
+    // Keep contact shadow glued to the stairway floor and shrink/soften naturally with jump height
+    this.swordsman.shadow.position.y = (0.03 - this.playerY) / HERO_SCALE;
+    const shadowScale = Math.max(0.52, 1 - this.playerY * 0.16);
+    this.swordsman.shadow.scale.setScalar(shadowScale);
+    this.swordsman.shadowMat.opacity = Math.max(0.2, 0.56 - this.playerY * 0.12);
 
     // Subtle body lean & robe/ponytail dynamics responding to strafing
     const lean = -this.playerVelX * 0.022;
@@ -732,7 +894,9 @@ export class BattleEngine {
       dt,
     );
     this.swordsman.body.position.y =
-      Math.abs(this.playerVelX) * 0.012 * Math.abs(Math.sin(this.elapsed * 13));
+      this.playerY > 0.01
+        ? 0
+        : Math.abs(this.playerVelX) * 0.012 * Math.abs(Math.sin(this.elapsed * 13));
 
     this.updatePlayerIdleVisuals(dt);
   }
@@ -876,7 +1040,7 @@ export class BattleEngine {
     if (this.fireTimer > 0) {
       this.fireTimer -= dt;
     }
-    if ((this.isFiring || this.spaceFiring) && this.fireTimer <= 0) {
+    if ((this.isFiring || this.autoFiring) && this.fireTimer <= 0) {
       this.fireSwordQi();
     }
   }
@@ -905,8 +1069,8 @@ export class BattleEngine {
 
     const mesh = createCrescentSwordQi(
       activeWidth,
-      wDef.qiCoreColor,
-      isFury ? 0xffe07a : wDef.qiEdgeColor,
+      this.swordQiColor.coreColor,
+      this.swordQiColor.edgeColor,
       isDualGlow,
     );
     mesh.position.copy(origin);
@@ -1187,6 +1351,7 @@ export class BattleEngine {
       }
 
       // Hit-flash emissive recovery (or brief crimson wind-up telegraph before firing)
+      const windupMax = e.isBoss ? BOSS_CORE_WINDUP_SEC : 0.28;
       if (e.flashTimer > 0) {
         e.flashTimer = Math.max(0, e.flashTimer - dt);
         const f = e.flashTimer / 0.13;
@@ -1195,14 +1360,42 @@ export class BattleEngine {
           mat.emissiveIntensity = f * 1.35;
         }
       } else if (e.windupTimer > 0) {
-        const w = 1 - e.windupTimer / 0.28;
+        const w = 1 - e.windupTimer / windupMax;
+        const pulseColor = getEnemyOrbColor(this.stage.id, e.isBoss);
         for (const mat of e.bundle.flashMaterials) {
-          mat.emissive.setHex(this.stage.themeId === 'ghost_ferry' ? 0x4ef7b7 : 0xff442b);
-          mat.emissiveIntensity = 0.25 + w * 0.85;
+          mat.emissive.setHex(pulseColor);
+          mat.emissiveIntensity = 0.28 + w * 0.92;
         }
       } else {
         for (const mat of e.bundle.flashMaterials) {
           if (mat.emissiveIntensity !== 0) mat.emissiveIntensity = 0;
+        }
+      }
+
+      // Stage 9 Boss「魔核破綻」visual telegraph on chest core during windup window
+      if (e.isBoss && e.bundle.bossCore && e.bundle.bossCoreMat) {
+        const exposed = e.windupTimer > 0;
+        e.bundle.bossCore.rotation.y += dt * (exposed ? 10 : 2.2);
+        e.bundle.bossCore.rotation.x += dt * (exposed ? 6 : 1.0);
+        if (exposed) {
+          const pulse = 1.48 + Math.sin(this.elapsed * 28) * 0.26;
+          e.bundle.bossCore.scale.setScalar(pulse);
+          e.bundle.bossCoreMat.color.setHex(0xffe84d);
+          if (e.bundle.bossCoreRing && e.bundle.bossCoreRingMat) {
+            e.bundle.bossCoreRing.scale.setScalar(1.35 + Math.sin(this.elapsed * 24) * 0.22);
+            e.bundle.bossCoreRing.rotation.z += dt * 7;
+            e.bundle.bossCoreRingMat.opacity = 0.95;
+            e.bundle.bossCoreRingMat.color.setHex(0xffd000);
+          }
+        } else {
+          e.bundle.bossCore.scale.setScalar(1.0);
+          e.bundle.bossCoreMat.color.setHex(0x00f0ff);
+          if (e.bundle.bossCoreRing && e.bundle.bossCoreRingMat) {
+            e.bundle.bossCoreRing.scale.setScalar(0.92);
+            e.bundle.bossCoreRing.rotation.z += dt * 1.5;
+            e.bundle.bossCoreRingMat.opacity = 0.28;
+            e.bundle.bossCoreRingMat.color.setHex(0x00f0ff);
+          }
         }
       }
 
@@ -1211,6 +1404,7 @@ export class BattleEngine {
         if (e.windupTimer > 0) {
           e.windupTimer -= dt;
           if (e.windupTimer <= 0) {
+            e.windupTimer = 0;
             this.fireEnemyProjectile(e);
             const baseCd = e.isBoss
               ? 2.15
@@ -1227,7 +1421,7 @@ export class BattleEngine {
                 ? 3
                 : 4;
           if (e.attackTimer <= 0 && this.enemyProjectiles.length < maxOrbs) {
-            e.windupTimer = 0.28;
+            e.windupTimer = windupMax;
           }
         }
       }
@@ -1250,19 +1444,20 @@ export class BattleEngine {
         this.checkStageClear();
       }
     }
+
+    const bossNowExposed = this.enemies.some(
+      (en) => en.isBoss && en.windupTimer > 0,
+    );
+    if (bossNowExposed !== this.bossCoreWasExposed) {
+      this.bossCoreWasExposed = bossNowExposed;
+      this.emitHud();
+    }
   }
 
   private fireEnemyProjectile(enemy: ActiveEnemy): void {
     const sy = this.getEnemyCenterY(enemy);
     const origin = new THREE.Vector3(enemy.x, sy, enemy.z + (enemy.isBoss ? 1.2 : 0.5));
-    const orbColor =
-      this.stage.themeId === 'ghost_ferry'
-        ? 0x3ef7b5
-        : this.stage.themeId === 'penglai_island'
-          ? 0xe8bc52
-          : enemy.isBoss
-            ? 0xff3b29
-            : 0xc93424;
+    const orbColor = getEnemyOrbColor(this.stage.id, enemy.isBoss);
 
     const speed = enemy.isBoss
       ? 16.5
@@ -1284,6 +1479,8 @@ export class BattleEngine {
 
       const mesh = createEnemyProjectile(orbColor, enemy.isBoss);
       mesh.position.copy(origin);
+      _v3.copy(origin).add(dir);
+      mesh.lookAt(_v3);
       this.scene.add(mesh);
 
       this.enemyProjectiles.push({
@@ -1311,17 +1508,20 @@ export class BattleEngine {
       this.swordsman.body.visible = true;
     }
 
-    const playerCenterY = groundHeightAt(PLAYER_Z) + 1.35 * HERO_SCALE;
+    // Player hitbox lifts vertically during Space aerial jump so low orbs can be leaped over!
+    const playerCenterY =
+      groundHeightAt(PLAYER_Z) + this.playerY + 1.35 * HERO_SCALE;
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const ep = this.enemyProjectiles[i];
       ep.age += dt;
       ep.prevPos.copy(ep.pos);
       ep.pos.addScaledVector(ep.vel, dt);
       ep.mesh.position.copy(ep.pos);
-      ep.mesh.rotation.x += dt * 6;
-      ep.mesh.rotation.y += dt * 5;
+      // Orient +Z along flight vector so the 1.4-unit tapered gradient trail streams backward along -Z
+      _v3.copy(ep.pos).add(ep.vel);
+      ep.mesh.lookAt(_v3);
 
-      // Check collision against player dodge hitbox (shrunk by 1/3 alongside HERO_SCALE)
+      // Check collision against player dodge hitbox (shrunk by 1/3 alongside HERO_SCALE; orb radius preserved)
       _v4.set(this.playerX, playerCenterY, PLAYER_Z);
       const hitRad = 0.68 * HERO_SCALE + ep.radius;
       const hitPlayer =
@@ -1367,7 +1567,11 @@ export class BattleEngine {
     this.shakeIntensity = 0.55;
     soundEngine.playDamage();
 
-    _v2.set(this.playerX, groundHeightAt(PLAYER_Z) + 3.0 * HERO_SCALE, PLAYER_Z);
+    _v2.set(
+      this.playerX,
+      groundHeightAt(PLAYER_Z) + this.playerY + 3.0 * HERO_SCALE,
+      PLAYER_Z,
+    );
     this.emitFloatingTextAtWorld(_v2, `-${taken}`, 'playerDmg');
 
     this.callbacks.onPlayerDamage(this.hp, taken);
@@ -1377,6 +1581,7 @@ export class BattleEngine {
       this.swordsman.body.visible = true;
       this.ended = true;
       this.isFiring = false;
+      this.autoFiring = false;
       this.callbacks.onGameOver(this.killedCount, this.stage.totalEnemies);
     }
   }
@@ -1413,12 +1618,30 @@ export class BattleEngine {
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const e = this.enemies[j];
         if (p.hitIds.has(e.id)) continue;
+
+        // Check Boss exposed chest core weakpoint (魔核破綻 — 3× damage during windup!)
+        let hitWeakpoint = false;
+        if (e.isBoss && e.windupTimer > 0 && e.bundle.bossCore) {
+          e.bundle.bossCore.getWorldPosition(_v2);
+          const coreRad = 1.45 + p.extraHitRadius * 0.55;
+          if (pointToSegmentDistSq(_v2, p.prevPos, p.pos) <= coreRad * coreRad) {
+            hitWeakpoint = true;
+            p.hitIds.add(e.id);
+            this.damageEnemy(j, _v2.clone(), p.damage, p.isFury, true);
+            if (!p.canSweepMultiple || p.hitIds.size >= p.maxSweepHits) {
+              shouldRemove = true;
+              break;
+            }
+            continue;
+          }
+        }
+
         const ey = this.getEnemyCenterY(e);
         _v4.set(e.x, ey, e.z);
         const rad = e.bundle.hitRadius * 0.72 + p.extraHitRadius;
         if (pointToSegmentDistSq(_v4, p.prevPos, p.pos) <= rad * rad) {
           p.hitIds.add(e.id);
-          this.damageEnemy(j, _v4.clone(), p.damage, p.isFury);
+          this.damageEnemy(j, _v4.clone(), p.damage, p.isFury, hitWeakpoint);
           if (!p.canSweepMultiple || p.hitIds.size >= p.maxSweepHits) {
             shouldRemove = true;
             break;
@@ -1432,6 +1655,11 @@ export class BattleEngine {
         p.age > 1.45 ||
         p.pos.z < -58
       ) {
+        // Missed shot (expired / left screen without hitting any enemy) resets combo
+        if (p.hitIds.size === 0 && this.combo > 0) {
+          this.combo = 0;
+          this.emitHud();
+        }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -1445,10 +1673,13 @@ export class BattleEngine {
   ): void {
     _proj.copy(worldPos).project(this.camera);
     if (_proj.z < -1 || _proj.z > 1) return;
-    const jitterX =
-      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 32 : 0;
-    const jitterY =
-      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 14 : 0;
+    const isDmgKind =
+      kind === 'dmg' ||
+      kind === 'crit' ||
+      kind === 'comboCrit' ||
+      kind === 'weakpoint';
+    const jitterX = isDmgKind ? (Math.random() - 0.5) * 32 : 0;
+    const jitterY = isDmgKind ? (Math.random() - 0.5) * 14 : 0;
     const screenX = ((_proj.x + 1) * 0.5) * this.width + jitterX;
     const screenY = ((-_proj.y + 1) * 0.5) * this.height + jitterY;
     this.callbacks.onFloatingText({ screenX, screenY, text, kind });
@@ -1457,31 +1688,63 @@ export class BattleEngine {
   private damageEnemy(
     enemyIndex: number,
     hitPos: THREE.Vector3,
-    damage: number,
+    baseDamage: number,
     isFury: boolean,
+    isWeakpoint = false,
   ): void {
     const e = this.enemies[enemyIndex];
     if (!e) return;
-    e.hp = Math.max(0, e.hp - damage);
+
+    // Increment combo & evaluate combo crit (+15% per 10 combo -> 1.8× damage)
+    this.combo += 1;
+    const critChance = computeComboCritChance(this.combo);
+    const isComboCrit = critChance > 0 && Math.random() < critChance;
+
+    let finalDamage = baseDamage;
+    if (isWeakpoint) {
+      finalDamage = Math.round(finalDamage * BOSS_CORE_DAMAGE_MULT);
+    }
+    if (isComboCrit) {
+      finalDamage = Math.round(finalDamage * CRIT_DAMAGE_MULT);
+    }
+    finalDamage = Math.max(1, finalDamage);
+
+    e.hp = Math.max(0, e.hp - finalDamage);
     e.flashTimer = 0.13;
     e.staggerZ = e.isBoss ? 0.1 : 0.42;
     if (!e.isBoss) {
       e.z = Math.max(-42, e.z - 0.48);
     }
 
-    // Floating vivid red ink damage number projected to 2D HUD canvas
+    // Floating vivid damage number projected to 2D HUD canvas
     _v2.set(hitPos.x, hitPos.y + (e.isBoss ? 1.8 : 0.75), hitPos.z);
-    this.emitFloatingTextAtWorld(_v2, `-${damage}`, isFury ? 'crit' : 'dmg');
+    if (isWeakpoint) {
+      this.emitFloatingTextAtWorld(
+        _v2,
+        isComboCrit ? `破綻暴擊 -${finalDamage}` : `破綻 -${finalDamage}`,
+        'weakpoint',
+      );
+      soundEngine.playCoreBreak();
+    } else if (isComboCrit) {
+      this.emitFloatingTextAtWorld(_v2, `暴擊 -${finalDamage}`, 'comboCrit');
+      soundEngine.playCritHit();
+    } else {
+      this.emitFloatingTextAtWorld(
+        _v2,
+        `-${finalDamage}`,
+        isFury ? 'crit' : 'dmg',
+      );
+    }
 
     const killed = e.hp <= 0;
     soundEngine.playHit(killed, e.isBoss);
 
-    // Hit ink + gold splash explosion
+    // Hit sparks tinted with player's chosen sword-qi color (+ gold on kill/weakpoint)
     this.spawnBurst(
       hitPos,
-      killed ? (e.isBoss ? 34 : 16) : 7,
-      'gold',
-      killed ? 9.5 : 6.2,
+      killed ? (e.isBoss ? 34 : 16) : isWeakpoint ? 14 : 7,
+      isWeakpoint || isComboCrit || killed ? 'gold' : 'cyan',
+      killed ? 9.5 : isWeakpoint ? 8.4 : 6.2,
     );
     this.spawnBurst(
       hitPos,
@@ -1491,8 +1754,12 @@ export class BattleEngine {
     );
     this.spawnShockRing(
       hitPos,
-      killed ? (e.isBoss ? 7.5 : 3.2) : 1.85,
-      killed ? 0xe8bc52 : isFury ? 0xffe07a : this.loadout.weapon.qiEdgeColor,
+      killed ? (e.isBoss ? 7.5 : 3.2) : isWeakpoint ? 3.8 : isComboCrit ? 2.6 : 1.85,
+      isWeakpoint
+        ? 0xffe44d
+        : killed
+          ? 0xe8bc52
+          : this.swordQiColor.edgeColor,
     );
 
     if (killed) {
@@ -1525,9 +1792,12 @@ export class BattleEngine {
       e.bundle.hpBarFill.position.x = -(1 - ratio) * fullW * 0.5;
 
       if (e.isBoss) {
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.08);
-        this.emitHud();
+        this.shakeIntensity = Math.max(
+          this.shakeIntensity,
+          isWeakpoint ? 0.28 : 0.08,
+        );
       }
+      this.emitHud();
     }
   }
 
@@ -1579,7 +1849,8 @@ export class BattleEngine {
       this.stoneSoundCooldown = Math.max(0, this.stoneSoundCooldown - dt);
     }
     const targetX = this.playerX;
-    const targetY = groundHeightAt(PLAYER_Z) + 1.48 * HERO_SCALE;
+    const targetY =
+      groundHeightAt(PLAYER_Z) + this.playerY + 1.48 * HERO_SCALE;
     const targetZ = PLAYER_Z;
 
     for (let i = this.spiritStones.length - 1; i >= 0; i--) {
@@ -1678,6 +1949,7 @@ export class BattleEngine {
       this.swordsman.body.visible = true;
       this.ended = true;
       this.isFiring = false;
+      this.autoFiring = false;
       this.callbacks.onStageClear({
         killed: this.killedCount,
         total: this.stage.totalEnemies,
@@ -1751,6 +2023,32 @@ export class BattleEngine {
     });
   }
 
+  /** Pale-cyan flat ink wind wave ring under the hero's feet on aerial takeoff */
+  private spawnGroundWindRing(
+    pos: THREE.Vector3,
+    maxScale: number,
+    color: number,
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(this.ringGeo, mat);
+    m.position.copy(pos);
+    m.rotation.x = -Math.PI / 2;
+    this.scene.add(m);
+    this.shockRings.push({
+      mesh: m,
+      age: 0,
+      life: 0.32,
+      maxScale,
+    });
+  }
+
   private updateParticles(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
@@ -1786,8 +2084,9 @@ export class BattleEngine {
   private updateCamera(dt: number): void {
     const targetCamX = this.playerX * 0.68;
     this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 11, dt);
-    const sx = (Math.random() - 0.5) * this.shakeIntensity;
-    const sy = (Math.random() - 0.5) * this.shakeIntensity * 0.7;
+    const activeShake = this.screenShake ? this.shakeIntensity : 0;
+    const sx = (Math.random() - 0.5) * activeShake;
+    const sy = (Math.random() - 0.5) * activeShake * 0.7;
 
     this.camera.position.x = THREE.MathUtils.damp(
       this.camera.position.x,
@@ -1808,10 +2107,10 @@ export class BattleEngine {
   private pushCrosshairTelemetry(dt: number): void {
     this.fireKick = THREE.MathUtils.damp(this.fireKick, 0, 14, dt);
 
-    // Project scaled hero head anchor directly to 2D screen coordinates for overhead numeric HP bar
+    // Project scaled hero head anchor directly to 2D screen coordinates (rises smoothly with jump!)
     _proj.set(
       this.playerX - 0.08 * HERO_SCALE,
-      groundHeightAt(PLAYER_Z) + 3.22 * HERO_SCALE + 0.14,
+      groundHeightAt(PLAYER_Z) + this.playerY + 3.22 * HERO_SCALE + 0.14,
       PLAYER_Z,
     );
     _proj.project(this.camera);
@@ -1858,6 +2157,7 @@ export class BattleEngine {
       bossName: this.stage.bossName ?? '九天魔尊',
       bossHp: boss ? boss.hp : 0,
       bossMaxHp,
+      bossCoreExposed: Boolean(boss && boss.windupTimer > 0),
       furyTimer: this.furyTimer,
       furyDuration: FURY_BUFF_DURATION,
       stonesEarned: this.stonesEarned,
@@ -1866,6 +2166,9 @@ export class BattleEngine {
       selectedHealPotion: this.selectedHealPotion,
       qiWidthLevel: isFury ? 5 : this.loadout.qiWidthLevel,
       effectiveAttack: Math.round(this.loadout.attack * (isFury ? 2 : 1)),
+      combo: this.combo,
+      critChance: computeComboCritChance(this.combo),
+      autoFiring: this.autoFiring,
     });
   }
 
@@ -1905,6 +2208,8 @@ export class BattleEngine {
       }
     });
 
+    this.disposeBackdrop?.();
+    this.disposeBackdrop = null;
     this.particleGeo.dispose();
     this.ringGeo.dispose();
     this.inkMat.dispose();

@@ -125,6 +125,34 @@ export const BUNKER_STAGE_BACKDROPS: Record<number, BunkerBackdropConfig> = {
   },
 };
 
+export const STAGE_BACKDROP_BRIGHTNESS = 0.85;
+
+/**
+ * 雙模式通用九關背景圖對照表（支援 optional `src/assets/stages/stage_N.jpg` 覆寫，
+ * 預設對應已隨專案內嵌之手繪水墨背景，離線打包會自動轉為 Base64 Data URL）。
+ */
+export const STAGE_BACKGROUNDS: Record<
+  number,
+  {
+    stageId: number;
+    stageName: string;
+    overridePath: string;
+    publicPath: string;
+    crop: BackdropCropInset;
+  }
+> = Object.fromEntries(
+  Object.entries(BUNKER_STAGE_BACKDROPS).map(([id, cfg]) => [
+    Number(id),
+    {
+      stageId: cfg.stageId,
+      stageName: cfg.stageName,
+      overridePath: `src/assets/stages/stage_${cfg.stageId}.jpg`,
+      publicPath: cfg.publicPath,
+      crop: cfg.crop,
+    },
+  ]),
+);
+
 export function getBunkerBackdropConfig(stageId: number): BunkerBackdropConfig {
   return BUNKER_STAGE_BACKDROPS[stageId] ?? BUNKER_STAGE_BACKDROPS[1];
 }
@@ -140,6 +168,10 @@ export function getBunkerBackdropUrl(stageId: number): string {
   return getBunkerBackdropConfig(stageId).publicPath;
 }
 
+export function getStageBackgroundUrl(stageId: number): string {
+  return getBunkerBackdropUrl(stageId);
+}
+
 /**
  * Computes a safe uniform CSS scale factor that pushes any parchment/scroll border
  * completely outside an `overflow-hidden` container across every viewport aspect ratio.
@@ -149,3 +181,4 @@ export function computeBackdropCropScale(crop: BackdropCropInset): number {
   if (maxEdge <= 0.001) return 1;
   return Number(((1 / Math.max(0.5, 1 - 2 * maxEdge)) * 1.025).toFixed(4));
 }
+

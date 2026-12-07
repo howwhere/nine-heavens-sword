@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
 import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
+  STAGE_BACKDROP_BRIGHTNESS,
   computeBackdropCropScale,
   getBunkerBackdropConfig,
   getBunkerBackdropUrl,
@@ -11,12 +12,14 @@ import {
   BUNKER_COVER_DEFAULT_HITS,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
+  COMBO_STEP,
   FURY_BUFF_DURATION,
   getBunkerBossHp,
   getBunkerCoverHp,
   getBunkerEnemyAttack,
   getBunkerEnemyHp,
   getStageBossHp,
+  type BattleRuntimeSettings,
   type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
@@ -48,6 +51,8 @@ interface BattleViewProps {
   stage: StageConfig;
   battleKey: number;
   gameState: GameState;
+  paused: boolean;
+  runtimeSettings: BattleRuntimeSettings;
   loadout: BattlePlayerLoadout;
   hpPoints?: number;
   spiritPoints?: number;
@@ -55,8 +60,7 @@ interface BattleViewProps {
   bunkerCoverHits?: number;
   playerLevel: number;
   levelUpNotice: LevelUpNotice | null;
-  isMuted: boolean;
-  onToggleMute: () => void;
+  onOpenSettings: () => void;
   onReturnMap: () => void;
   onReturnBunkerMenu?: () => void;
   onOpenHub: () => void;
@@ -81,6 +85,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   stage,
   battleKey,
   gameState,
+  paused,
+  runtimeSettings,
   loadout,
   hpPoints = 0,
   spiritPoints = 0,
@@ -88,8 +94,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   bunkerCoverHits = BUNKER_COVER_DEFAULT_HITS,
   playerLevel,
   levelUpNotice,
-  isMuted,
-  onToggleMute,
+  onOpenSettings,
   onReturnMap,
   onReturnBunkerMenu,
   onOpenHub,
@@ -123,6 +128,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
   const loadoutRef = useRef(loadout);
   loadoutRef.current = loadout;
+  const runtimeSettingsRef = useRef(runtimeSettings);
+  runtimeSettingsRef.current = runtimeSettings;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const statPtsRef = useRef({
     hpPoints,
     spiritPoints,
@@ -152,6 +161,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
     bossName: stage.bossName ?? '九天魔尊',
     bossHp: initialBossMaxHp,
     bossMaxHp: initialBossMaxHp,
+    bossCoreExposed: false,
     furyTimer: 0,
     furyDuration: FURY_BUFF_DURATION,
     stonesEarned: 0,
@@ -160,6 +170,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
     selectedHealPotion: loadout.selectedHealPotion,
     qiWidthLevel: loadout.qiWidthLevel,
     effectiveAttack: loadout.attack,
+    combo: 0,
+    critChance: 0,
+    autoFiring: false,
   });
 
   const [bunkerMeta, setBunkerMeta] = useState<BunkerHudMeta | null>(() =>
@@ -178,13 +191,17 @@ export const BattleView: React.FC<BattleViewProps> = ({
               : getBunkerCoverHp(stage.id, spiritPoints),
           coverMode: bunkerCoverMode,
           coverHits: bunkerCoverHits,
+          breakVulnTimer: 0,
         }
       : null,
   );
 
   const [damageFlashKey, setDamageFlashKey] = useState(0);
   const [bossBannerName, setBossBannerName] = useState<string | null>(null);
+  const [allCoversBanner, setAllCoversBanner] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const allCoversTimerRef = useRef<number | null>(null);
+  const bossBannerTimerRef = useRef<number | null>(null);
 
   // Latest crosshair state updated directly from Three.js frame loop
   const crosshairRef = useRef<CrosshairTelemetry & { angle: number; scale: number }>({
@@ -223,11 +240,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
       }
       const p = elapsed / ft.lifeMs; // 0..1
       // Pop-bounce scale peaking early at p ~ 0.16
+      const isBigPop = ft.kind === 'comboCrit' || ft.kind === 'weakpoint';
+      const peakScale = isBigPop ? 1.34 : 1.22;
       const bounce =
         p < 0.18
-          ? 0.78 + (p / 0.18) * 0.44
-          : 1.22 - Math.min(0.24, ((p - 0.18) / 0.82) * 0.24);
-      const liftY = -(1 - Math.pow(1 - p, 2.2)) * (ft.kind === 'fury' ? 54 : 44);
+          ? 0.78 + (p / 0.18) * (peakScale - 0.78)
+          : peakScale - Math.min(0.32, ((p - 0.18) / 0.82) * 0.32);
+      const liftDist =
+        ft.kind === 'weakpoint'
+          ? 66
+          : ft.kind === 'comboCrit'
+            ? 56
+            : ft.kind === 'fury'
+              ? 54
+              : 44;
+      const liftY = -(1 - Math.pow(1 - p, 2.2)) * liftDist;
       const alpha = p < 0.62 ? 1 : Math.max(0, 1 - (p - 0.62) / 0.38);
 
       ctx.save();
@@ -236,6 +263,37 @@ export const BattleView: React.FC<BattleViewProps> = ({
       ctx.scale(bounce, bounce);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+
+      if (ft.kind === 'comboCrit') {
+        ctx.font =
+          '900 32px "Noto Serif TC", "Songti TC", "PMingLiU", serif';
+        ctx.strokeStyle = '#1a0a04';
+        ctx.lineWidth = 8.5;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 4.6;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.fillStyle = '#ff2424';
+        ctx.fillText(ft.text, 0, 0);
+        ctx.restore();
+        continue;
+      }
+
+      if (ft.kind === 'weakpoint') {
+        ctx.font =
+          '900 36px "Noto Serif TC", "Songti TC", "PMingLiU", serif';
+        ctx.strokeStyle = '#180703';
+        ctx.lineWidth = 9.6;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.strokeStyle = '#ff3814';
+        ctx.lineWidth = 5.4;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.fillStyle = '#ffe866';
+        ctx.fillText(ft.text, 0, 0);
+        ctx.restore();
+        continue;
+      }
 
       let fontSize = 19;
       let fill = '#e62419';
@@ -265,7 +323,6 @@ export const BattleView: React.FC<BattleViewProps> = ({
       }
 
       ctx.font = `900 ${fontSize}px "Noto Serif TC", "Songti TC", "PMingLiU", serif`;
-      ctx.lineJoin = 'round';
       ctx.strokeStyle = stroke;
       ctx.lineWidth = lineWidth;
       ctx.strokeText(ft.text, 0, 0);
@@ -339,7 +396,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
     const hudCanvas = hudCanvasRef.current;
     if (!mount || !hudCanvas) return;
 
-    const snapLoadout = loadoutRef.current;
+    const snapLoadout: BattlePlayerLoadout = {
+      ...loadoutRef.current,
+      runtimeSettings: runtimeSettingsRef.current,
+    };
     const snapStats = statPtsRef.current;
     const totalCount = isBunker ? BUNKER_TOTAL_ENEMIES : stage.totalEnemies;
     const bossMax = isBunker
@@ -349,6 +409,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
     floatingTextsRef.current = [];
     setContextLost(false);
     setBossBannerName(null);
+    setAllCoversBanner(false);
+    if (allCoversTimerRef.current !== null) {
+      window.clearTimeout(allCoversTimerRef.current);
+      allCoversTimerRef.current = null;
+    }
+    if (bossBannerTimerRef.current !== null) {
+      window.clearTimeout(bossBannerTimerRef.current);
+      bossBannerTimerRef.current = null;
+    }
     setHud({
       hp: snapLoadout.maxHp,
       maxHp: snapLoadout.maxHp,
@@ -360,6 +429,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       bossName: stage.bossName ?? '九天魔尊',
       bossHp: bossMax,
       bossMaxHp: bossMax,
+      bossCoreExposed: false,
       furyTimer: 0,
       furyDuration: FURY_BUFF_DURATION,
       stonesEarned: 0,
@@ -368,6 +438,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
       selectedHealPotion: snapLoadout.selectedHealPotion,
       qiWidthLevel: snapLoadout.qiWidthLevel,
       effectiveAttack: snapLoadout.attack,
+      combo: 0,
+      critChance: 0,
+      autoFiring: false,
     });
     if (!isBunker) {
       setBunkerMeta(null);
@@ -392,7 +465,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
       onPlayerDamage: () => setDamageFlashKey((k) => k + 1),
       onBossAppear: (name) => {
         setBossBannerName(name);
-        window.setTimeout(() => setBossBannerName(null), 2700);
+        if (bossBannerTimerRef.current !== null) {
+          window.clearTimeout(bossBannerTimerRef.current);
+        }
+        bossBannerTimerRef.current = window.setTimeout(() => {
+          setBossBannerName(null);
+          bossBannerTimerRef.current = null;
+        }, 2700);
       },
       onStageClear: (result) => callbacksRef.current.onStageClear(result),
       onGameOver: (killed, total) => callbacksRef.current.onGameOver(killed, total),
@@ -401,10 +480,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
       onFloatingText: (ev) => {
         const list = floatingTextsRef.current;
         if (list.length >= 48) list.shift();
+        const lifeMs =
+          ev.kind === 'fury'
+            ? 950
+            : ev.kind === 'weakpoint'
+              ? 920
+              : ev.kind === 'comboCrit'
+                ? 820
+                : FLOAT_LIFE_MS;
         list.push({
           ...ev,
           bornAt: performance.now(),
-          lifeMs: ev.kind === 'fury' ? 950 : FLOAT_LIFE_MS,
+          lifeMs,
         });
       },
       onContextLost: () => setContextLost(true),
@@ -436,7 +523,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
             mount.clientWidth,
             mount.clientHeight,
             cr,
-            gameStateRef.current === 'BATTLE_SCREEN',
+            gameStateRef.current === 'BATTLE_SCREEN' && !pausedRef.current,
           );
         }
       },
@@ -449,16 +536,47 @@ export const BattleView: React.FC<BattleViewProps> = ({
           coverMode: snapStats.bunkerCoverMode,
           coverHits: snapStats.bunkerCoverHits,
           onBunkerMeta: (meta) => setBunkerMeta(meta),
+          onAllCoversBroken: () => {
+            setAllCoversBanner(true);
+            if (allCoversTimerRef.current !== null) {
+              window.clearTimeout(allCoversTimerRef.current);
+            }
+            allCoversTimerRef.current = window.setTimeout(() => {
+              setAllCoversBanner(false);
+              allCoversTimerRef.current = null;
+            }, 2600);
+          },
         })
       : new BattleEngine(mount, stage, snapLoadout, engineCallbacks);
     engineRef.current = engine;
+    if (pausedRef.current) {
+      engine.setPaused(true);
+    }
 
     return () => {
       window.removeEventListener('resize', syncHudCanvasSize);
+      if (allCoversTimerRef.current !== null) {
+        window.clearTimeout(allCoversTimerRef.current);
+        allCoversTimerRef.current = null;
+      }
+      if (bossBannerTimerRef.current !== null) {
+        window.clearTimeout(bossBannerTimerRef.current);
+        bossBannerTimerRef.current = null;
+      }
       engine.dispose();
       engineRef.current = null;
     };
   }, [stage, battleKey, isBunker]);
+
+  // Live-update sword qi color, screen shake, and auto-fire without recreating WebGL
+  useEffect(() => {
+    engineRef.current?.updateSettings(runtimeSettings);
+  }, [runtimeSettings]);
+
+  // Automatically pause/resume all battle simulation when Settings/Transfer modal opens
+  useEffect(() => {
+    engineRef.current?.setPaused(paused);
+  }, [paused]);
 
   const isPlaying = gameState === 'BATTLE_SCREEN';
   const bunkerBgCfg = isBunker ? getBunkerBackdropConfig(stage.id) : null;
@@ -485,12 +603,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
   );
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isPlaying || e.touches.length === 0) return;
+    if (!isPlaying || paused || e.touches.length === 0) return;
     const t = e.touches[0];
     engineRef.current?.setTouchAimAndFire(t.clientX, t.clientY, true);
   };
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isPlaying || e.touches.length === 0) return;
+    if (!isPlaying || paused || e.touches.length === 0) return;
     const t = e.touches[0];
     engineRef.current?.setTouchAimAndFire(t.clientX, t.clientY, true);
   };
@@ -514,7 +632,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   return (
     <div
       className={`relative w-full h-full overflow-hidden bg-[#d5bc8f] ${
-        isPlaying ? 'cursor-none' : 'cursor-default'
+        isPlaying && !paused ? 'cursor-none' : 'cursor-default'
       }`}
     >
       {/* Per-stage full-bleed hand-painted ink-wash backdrop (秘境伏魔 mode only) */}
@@ -532,6 +650,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
               objectPosition: bunkerBgCfg.objectPosition,
               transform: `scale(${bunkerBgScale})`,
               transformOrigin: '50% 50%',
+              filter: `brightness(${STAGE_BACKDROP_BRIGHTNESS})`,
             }}
           />
           {/* Subtle antique scroll edge framing without backdrop-filter */}
@@ -606,6 +725,33 @@ export const BattleView: React.FC<BattleViewProps> = ({
           >
             靈石 +{hud.stonesEarned}　·　經驗 +{hud.expEarned}
           </div>
+          {isBunker && bunkerMeta && (
+            <div
+              className={`mt-0.5 text-[11.5px] font-bold tracking-[0.12em] tabular-nums whitespace-nowrap ${
+                bunkerMeta.coversAlive === 0
+                  ? 'text-[#ffcf56]'
+                  : darkSky
+                    ? 'text-[#e8d9b5]'
+                    : 'text-[#2e2418]'
+              } ${textShadowClass}`}
+            >
+              完好掩體：{bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
+              {bunkerMeta.coverMode === 'hits'
+                ? `（${bunkerMeta.coverHits} 擊）`
+                : ''}
+            </div>
+          )}
+          {isBunker && bunkerMeta && bunkerMeta.breakVulnTimer > 0 && (
+            <div className="mt-1 px-2 py-0.5 bg-[#2c150c]/92 border border-[#ffd25a] text-[11px] font-bold tracking-[0.1em] text-[#ffe17d] tabular-nums whitespace-nowrap">
+              全敵易傷 +20% · {bunkerMeta.breakVulnTimer.toFixed(1)}s
+            </div>
+          )}
+          {hud.autoFiring && isPlaying && (
+            <div className="mt-1 px-2 py-0.5 bg-[rgba(22,20,17,0.88)] border border-[#4ee2ec]/75 text-[11px] font-bold tracking-[0.12em] text-[#aef7fc] flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-block w-1.5 h-1.5 bg-[#4ee2ec]" />
+              自動連發中
+            </div>
+          )}
           {hud.furyTimer > 0 && (
             <div className="mt-1 px-2 py-0.5 bg-[#2a170c]/92 border border-[#ffe07a] text-[11px] font-bold tracking-[0.12em] text-[#ffe07a] tabular-nums whitespace-nowrap">
               狂靈暴氣 {hud.furyTimer.toFixed(1)}s（攻 {hud.effectiveAttack}）
@@ -669,6 +815,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   />
                 </div>
               </div>
+              {hud.bossCoreExposed && (
+                <div className="mt-1.5 px-3 py-0.5 bg-[#261209]/95 border border-[#ffd84d] text-[11px] sm:text-xs font-bold tracking-[0.14em] text-[#ffe57a] animate-pulse whitespace-nowrap">
+                  魔核暴露・擊中胸口核心 3 倍傷害！
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -703,16 +854,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
           <div className="pointer-events-auto cursor-auto flex flex-wrap justify-end items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={onToggleMute}
-              className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/88 text-[#f2e2be] border border-[#e8bc52]/45 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              aria-label={isMuted ? '開啟音效' : '靜音'}
+              onClick={onOpenSettings}
+              title="仙府設定 (ESC)"
+              className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/90 text-[#f2e2be] border border-[#e8bc52]/55 hover:border-[#e8bc52] hover:bg-[#2a2219] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              aria-label="開啟仙府設定"
             >
-              {isMuted ? (
-                <VolumeX className="w-3.5 h-3.5" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">{isMuted ? '靜音' : '音效'}</span>
+              <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span>設定</span>
+              <span className="hidden sm:inline text-[10px] text-[#cbb58a] border border-[#e8bc52]/35 px-1 leading-tight">
+                ESC
+              </span>
             </button>
             {isBunker && onReturnBunkerMenu && (
               <button
@@ -765,31 +916,74 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left Battle Potion Quick-Slots (Q/1 heal, E/2 fury; clickable/tappable) */}
+      {/* Bunker All-9-Covers-Broken Banner */}
+      {allCoversBanner && isPlaying && (
+        <div className="pointer-events-none fixed top-44 left-1/2 -translate-x-1/2 z-30 animate-boss-banner flex flex-col items-center">
+          <div className="px-8 py-2.5 bg-[#201208]/95 border-y-2 border-[#ffd45c] text-center shadow-2xl whitespace-nowrap">
+            <div className="font-brush text-3xl sm:text-4xl tracking-[0.22em] text-[#ffe175]">
+              陣破・全敵暴露！
+            </div>
+            <div className="text-xs font-bold tracking-[0.18em] text-[#f9ebd0] mt-0.5">
+              全體妖魔易傷 +20%（3 秒）
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Side Calligraphic Combo & Crit% Counter */}
+      {isPlaying && hud.combo >= 2 && (
+        <div className="pointer-events-none fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-30 select-none">
+          <div className="px-3.5 py-2 bg-[rgba(24,20,16,0.86)] border-r-[3px] border-y border-l border-r-[#e8bc52] border-[#a8823c]/60 text-right shadow-lg">
+            <div className="flex items-baseline justify-end gap-1 leading-none">
+              <span
+                className={`font-brush text-3xl sm:text-4xl tabular-nums ${
+                  hud.critChance > 0 ? 'text-[#ffd859]' : 'text-[#f6ead0]'
+                }`}
+              >
+                {hud.combo}
+              </span>
+              <span className="text-xs font-bold tracking-[0.16em] text-[#e5cfa0]">
+                連擊
+              </span>
+            </div>
+            {hud.critChance > 0 ? (
+              <div className="mt-1 text-[11px] font-bold tracking-[0.1em] text-[#ff7357] tabular-nums whitespace-nowrap">
+                暴擊率 +{Math.round(hud.critChance * 100)}%
+              </div>
+            ) : (
+              <div className="mt-1 text-[10px] tracking-[0.08em] text-[#cbb891] tabular-nums whitespace-nowrap">
+                再 {Math.max(1, COMBO_STEP - hud.combo)} 擊啟暴擊
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Left Battle Potion Quick-Slots (Q/1 heal, E/2 fury; high-contrast dark ink backing) */}
       {isPlaying && (
-        <div className="fixed bottom-24 md:bottom-4 left-3 md:left-5 z-30 flex items-end gap-1.5 sm:gap-2 pointer-events-auto cursor-auto">
+        <div className="fixed bottom-24 md:bottom-4 left-3 md:left-5 z-30 flex items-end gap-1.5 sm:gap-2 p-1.5 bg-[rgba(26,23,20,0.82)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
           {/* 小還丹 */}
           <button
             type="button"
             onClick={(e) => triggerHeal('small_heal', e)}
             onTouchStart={(e) => triggerHeal('small_heal', e)}
             disabled={hud.potions.small_heal <= 0 || hud.hp >= hud.maxHp}
-            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-45 ${
+            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'small_heal'
                 ? 'border-[#39c08b]'
-                : 'border-[#e8bc52]/40 hover:border-[#39c08b]'
+                : 'border-[#e8bc52]/45 hover:border-[#39c08b]'
             }`}
             title="小還丹：回復 50% 最大氣血（Q / 1）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
               <span className="font-bold text-[#7ce6ba]">
                 {hud.selectedHealPotion === 'small_heal' ? 'Q/1' : '點擊'}
               </span>
-              <span className="tabular-nums font-bold text-[#f6e8c8]">
+              <span className="tabular-nums font-bold text-[#f5ebd4]">
                 ×{hud.potions.small_heal}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.08em] mt-0.5 whitespace-nowrap">
+            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.08em] mt-0.5 whitespace-nowrap">
               小還丹
             </div>
           </button>
@@ -800,22 +994,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onClick={(e) => triggerHeal('great_heal', e)}
             onTouchStart={(e) => triggerHeal('great_heal', e)}
             disabled={hud.potions.great_heal <= 0 || hud.hp >= hud.maxHp}
-            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-45 ${
+            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'great_heal'
                 ? 'border-[#f4c856]'
-                : 'border-[#e8bc52]/40 hover:border-[#f4c856]'
+                : 'border-[#e8bc52]/45 hover:border-[#f4c856]'
             }`}
             title="九轉大還丹：回復 100% 最大氣血（Q / 1）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
               <span className="font-bold text-[#f4c856]">
                 {hud.selectedHealPotion === 'great_heal' ? 'Q/1' : '點擊'}
               </span>
-              <span className="tabular-nums font-bold text-[#f6e8c8]">
+              <span className="tabular-nums font-bold text-[#f5ebd4]">
                 ×{hud.potions.great_heal}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
               大還丹
             </div>
           </button>
@@ -826,22 +1020,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onClick={triggerFury}
             onTouchStart={triggerFury}
             disabled={hud.potions.fury_powder <= 0}
-            className={`relative px-2.5 py-1.5 bg-[#1a1510]/92 border text-left transition-colors min-w-[82px] cursor-pointer disabled:opacity-45 overflow-hidden ${
+            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[82px] cursor-pointer disabled:opacity-60 overflow-hidden ${
               hud.furyTimer > 0
                 ? 'border-[#ffe07a]'
-                : 'border-[#e8bc52]/40 hover:border-[#ff7357]'
+                : 'border-[#e8bc52]/45 hover:border-[#ff7357]'
             }`}
             title="狂靈暴氣散：10 秒內靈力翻倍且劍氣暫達 Lv.5 最大寬度（E / 2）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#cbb68e]">
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
               <span className="font-bold text-[#ff8b73]">E/2</span>
-              <span className="tabular-nums font-bold text-[#f6e8c8]">
+              <span className="tabular-nums font-bold text-[#f5ebd4]">
                 {hud.furyTimer > 0
                   ? `${hud.furyTimer.toFixed(1)}s`
                   : `×${hud.potions.fury_powder}`}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f4e5c3] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
               暴氣散
             </div>
             {hud.furyTimer > 0 && (
@@ -854,14 +1048,14 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Subtle Bottom Helper Text (Desktop) & Touch Strafe Controls (Mobile) */}
+      {/* Subtle Bottom Helper Text (Desktop) & Touch Strafe + Jump Controls (Mobile) */}
       {isPlaying && (
         <>
-          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[#1b1612]/74 border border-[#e8bc52]/25 text-[11px] tracking-[0.14em] text-[#e9d9b4] whitespace-nowrap">
-            A / D 橫移閃避　·　滑鼠瞄準　·　左鍵 / 空白鍵連發　·　Q/1 回血丹　·　E/2 暴氣散
+          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[11px] tracking-[0.14em] text-[#f5ebd4] whitespace-nowrap">
+            A/D 左右移動 · 空白鍵跳躍 · 左鍵御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定）
           </div>
 
-          <div className="md:hidden fixed bottom-5 left-4 right-4 z-30 flex items-center justify-between pointer-events-none">
+          <div className="md:hidden fixed bottom-5 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
             <button
               type="button"
               onTouchStart={(e) => {
@@ -875,14 +1069,23 @@ export const BattleView: React.FC<BattleViewProps> = ({
               onMouseDown={() => engineRef.current?.setTouchMove('left', true)}
               onMouseUp={() => engineRef.current?.setTouchMove('left', false)}
               onMouseLeave={() => engineRef.current?.setTouchMove('left', false)}
-              className="pointer-events-auto w-14 h-14 bg-[#1c1712]/85 border border-[#e8bc52]/60 text-[#f4e4bf] flex items-center justify-center active:bg-[#e8bc52]/30"
+              className="pointer-events-auto w-14 h-14 bg-[rgba(26,23,20,0.88)] border border-[#e8bc52]/65 text-[#f5ebd4] flex items-center justify-center active:bg-[#e8bc52]/30"
               aria-label="向左橫移"
             >
               <ChevronLeft className="w-7 h-7" />
             </button>
-            <span className="text-[11px] tracking-widest text-[#f4e4bf] bg-[#1c1712]/75 px-3 py-1 border border-[#e8bc52]/30">
-              觸控畫面瞄準連發
-            </span>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (!paused) engineRef.current?.triggerJump();
+              }}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
+              aria-label="御空跳躍"
+            >
+              躍
+            </button>
             <button
               type="button"
               onTouchStart={(e) => {
@@ -896,7 +1099,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
               onMouseDown={() => engineRef.current?.setTouchMove('right', true)}
               onMouseUp={() => engineRef.current?.setTouchMove('right', false)}
               onMouseLeave={() => engineRef.current?.setTouchMove('right', false)}
-              className="pointer-events-auto w-14 h-14 bg-[#1c1712]/85 border border-[#e8bc52]/60 text-[#f4e4bf] flex items-center justify-center active:bg-[#e8bc52]/30"
+              className="pointer-events-auto w-14 h-14 bg-[rgba(26,23,20,0.88)] border border-[#e8bc52]/65 text-[#f5ebd4] flex items-center justify-center active:bg-[#e8bc52]/30"
               aria-label="向右橫移"
             >
               <ChevronRight className="w-7 h-7" />
