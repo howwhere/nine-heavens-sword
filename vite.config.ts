@@ -9,6 +9,7 @@ export default defineConfig(() => {
     define: {
       __OFFLINE_SINGLEFILE__: 'false',
       __EMBEDDED_MAP_DATA_URL__: '""',
+      __EMBEDDED_BUNKER_BACKDROPS__: '{}',
     },
     plugins: [
       react(),

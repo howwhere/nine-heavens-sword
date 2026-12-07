@@ -12,7 +12,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CHINESE_NUMERALS, STAGES, type RealmName } from '../data/stages';
+import { CHINESE_NUMERALS, STAGES } from '../data/stages';
+import {
+  computeBackdropCropScale,
+  getBunkerBackdropConfig,
+  getBunkerBackdropUrl,
+} from '../data/bunkerBackdrops';
 import {
   BUNKER_COVER_COUNT,
   BUNKER_COVER_HIT_PRESETS,
@@ -50,11 +55,7 @@ interface BunkerStageMenuProps {
   onChangeCoverHits: (hits: number) => void;
 }
 
-const COVER_THEME_LABEL: Record<RealmName, string> = {
-  人界: '二層古樓 / 酒桶 / 貨箱',
-  靈界: '二層靈閣 / 鎮魂甕 / 幽閣',
-  仙界: '二層仙宮 / 玉罇 / 偏殿',
-};
+
 
 export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   saveData,
@@ -197,8 +198,8 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 動態裸裝相對規則・雙模式修為裝備 100% 互通
               </div>
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
-                背後平視靜止街機戰場：妖魔將自<strong className="text-[#1E1B18]">一二樓窗戶、正門、招牌陽台、屋頂、酒桶後方與右側長街</strong>探身襲擊。
-                全場 <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>酒桶、貨箱與房屋分區皆可逐步打裂轟塌（轟毀一樓雙牆將引發<strong className="text-[#A83226]">二樓與屋頂連鎖傾塌</strong>），令藏匿妖魔翻滾墜落並暈眩{' '}
+                九重秘境皆配置<strong className="text-[#1E1B18]">專屬手繪水墨戰場背景</strong>與獨立可破壞景物：妖魔會自兩側亭閣窗門、牌坊、石燈籠、圖騰柱、雷紋鼎與前景酒桶／玉欄探身襲擊。
+                全場 <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>掩體皆可逐步打裂轟塌（第 3 關轟毀破樓一樓將引發<strong className="text-[#A83226]">二樓連鎖傾塌</strong>），令藏匿妖魔墜落並暈眩{' '}
                 <strong className="text-[#1E1B18]">0.6 秒</strong>！
               </p>
             </div>
@@ -357,6 +358,9 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
             const hits = getBunkerHitsToKill(st.id);
             const enemyHp = getBunkerEnemyHp(st.id, saveData.spiritPoints);
             const coverHp = getBunkerCoverHp(st.id, saveData.spiritPoints);
+            const bgCfg = getBunkerBackdropConfig(st.id);
+            const bgUrl = getBunkerBackdropUrl(st.id);
+            const bgScale = computeBackdropCropScale(bgCfg.crop);
 
             return (
               <div
@@ -376,6 +380,34 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 }`}
               >
                 <div>
+                  {/* Stage Backdrop Preview Strip */}
+                  <div
+                    className={`relative w-full h-24 mb-3 overflow-hidden border ${
+                      unlocked ? 'border-[#7b633d]/65' : 'border-[#594b36]/45'
+                    } bg-[#1c1610]`}
+                  >
+                    <img
+                      src={bgUrl}
+                      alt={`${st.name} 戰場背景`}
+                      loading="lazy"
+                      draggable={false}
+                      className={`w-full h-full object-cover select-none ${
+                        unlocked ? 'opacity-100' : 'opacity-40 grayscale'
+                      }`}
+                      style={{
+                        objectPosition: bgCfg.objectPosition,
+                        transform: `scale(${bgScale})`,
+                        transformOrigin: '50% 50%',
+                      }}
+                    />
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        boxShadow: 'inset 0 0 28px rgba(16, 11, 7, 0.45)',
+                      }}
+                    />
+                  </div>
+
                   {/* Top Row: Index + Realm + Antique Square Stamp */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -435,10 +467,10 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                   <div className="space-y-1.5 text-[12px] tabular-nums">
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        可破壞建築（{BUNKER_COVER_COUNT} 處）
+                        可破壞景物（{BUNKER_COVER_COUNT} 處）
                       </span>
                       <span className="font-semibold text-right">
-                        {COVER_THEME_LABEL[st.realm]}
+                        {bgCfg.propSummary}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">

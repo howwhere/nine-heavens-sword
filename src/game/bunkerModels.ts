@@ -3,6 +3,8 @@ import type { StageConfig } from '../data/stages';
 import type { BattleTextureSet } from './textures';
 import type { WorldAnimatedHandles } from './models';
 
+import { getBunkerBackdropConfig } from '../data/bunkerBackdrops';
+
 export type DestructibleKind =
   | 'barrel_left'
   | 'barrel_right'
@@ -12,7 +14,17 @@ export type DestructibleKind =
   | 'house_2f'
   | 'house_roof'
   | 'side_house'
-  | 'alley_cover';
+  | 'alley_cover'
+  | 'stone_lantern'
+  | 'rock_boulder'
+  | 'bamboo_fence'
+  | 'barricade'
+  | 'stone_arch'
+  | 'totem_pillar'
+  | 'bronze_cauldron'
+  | 'jade_balustrade'
+  | 'kiosk_pavilion'
+  | 'ruin_wall';
 
 export type SpotBehavior =
   | 'prop_peek'
@@ -216,560 +228,672 @@ function getRealmPalette(stage: StageConfig): RealmPalette {
   };
 }
 
-/**
- * Defines the classic arcade Cabal / Blood Bros inspired multi-elevation gallery layout:
- * - Left-center towering 2-story ancient Chinese pavilion (4 independently destructible sections!)
- * - Foreground left & right wooden barrels / urns (classic blue-circle cover props)
- * - Far-left cargo crate & sack pile
- * - Right-side receding street row-house & far-right alley barricade/bushes
- * Total = 9 destructible parts, 36 staggered ambush spots (comfortably holds all 30 enemies).
- */
-export function buildDestructibleLayout(stage: StageConfig): DestructibleSpec[] {
-  const isHuman = stage.realm === '人界';
-  const isSpirit = stage.realm === '靈界';
-  const barrelName = isHuman ? '酒桶' : isSpirit ? '鎮魂甕' : '仙釀玉罇';
-  const housePrefix = isHuman ? '古樓' : isSpirit ? '靈閣' : '仙宮';
-
+function makePropSpots(
+  x: number,
+  y: number,
+  z: number,
+  halfW: number,
+  halfD: number,
+  height: number,
+  behavior: SpotBehavior = 'prop_peek',
+  scaleMul = 0.9,
+): AmbushSpotSpec[] {
+  const side = Math.max(1.25, halfW + 0.72);
+  const topRise = Math.max(0.55, Math.min(1.65, height * 0.42));
+  const hideZ = z - halfD - 0.55;
+  const peekZ = z + 0.15;
   return [
-    // 0: Foreground Left Barrel (matches left blue circle in reference!)
     {
-      id: 0,
-      kind: 'barrel_left',
-      category: 'prop',
-      label: `左前${barrelName}`,
-      x: -7.6,
-      y: 0,
-      z: 2.35,
-      halfWidth: 1.08,
-      halfDepth: 0.98,
-      height: 1.98,
-      openings: [],
-      debrisStyle: isHuman ? 'wood' : 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -7.6,
-          hideY: 0,
-          hideZ: 0.85,
-          peekX: -7.6,
-          peekY: 1.15,
-          peekZ: 0.95,
-          altPeekDirs: [
-            { dx: 0, dy: 1.15, dz: 0.1 },
-            { dx: -1.45, dy: 0, dz: 0.15 },
-            { dx: 1.45, dy: 0, dz: 0.15 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: -8.25,
-          hideY: 0,
-          hideZ: 0.35,
-          peekX: -9.35,
-          peekY: 0,
-          peekZ: 0.9,
-          altPeekDirs: [
-            { dx: -1.3, dy: 0, dz: 0.4 },
-            { dx: 0.2, dy: 1.18, dz: 0.3 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: -6.95,
-          hideY: 0,
-          hideZ: 0.25,
-          peekX: -5.8,
-          peekY: 0,
-          peekZ: 0.95,
-          altPeekDirs: [
-            { dx: 1.25, dy: 0, dz: 0.5 },
-            { dx: -0.2, dy: 1.22, dz: 0.3 },
-          ],
-        },
+      behavior,
+      hideX: x,
+      hideY: y,
+      hideZ,
+      peekX: x + (x <= 0 ? side : -side),
+      peekY: y,
+      peekZ,
+      altPeekDirs: [
+        { dx: -side, dy: 0, dz: halfD + 0.65 },
+        { dx: side, dy: 0, dz: halfD + 0.65 },
+        { dx: 0, dy: topRise, dz: halfD + 0.45 },
       ],
+      scaleMul,
     },
-
-    // 1: Foreground Right Barrel (matches right blue circle in reference!)
     {
-      id: 1,
-      kind: 'barrel_right',
-      category: 'prop',
-      label: `右前${barrelName}`,
-      x: 7.35,
-      y: 0,
-      z: 2.35,
-      halfWidth: 1.08,
-      halfDepth: 0.98,
-      height: 1.98,
-      openings: [],
-      debrisStyle: isHuman ? 'wood' : 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: 7.35,
-          hideY: 0,
-          hideZ: 0.85,
-          peekX: 7.35,
-          peekY: 1.15,
-          peekZ: 0.95,
-          altPeekDirs: [
-            { dx: 0, dy: 1.15, dz: 0.1 },
-            { dx: -1.48, dy: 0, dz: 0.15 },
-            { dx: 1.48, dy: 0, dz: 0.15 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: 6.7,
-          hideY: 0,
-          hideZ: 0.25,
-          peekX: 5.5,
-          peekY: 0,
-          peekZ: 0.95,
-          altPeekDirs: [
-            { dx: -1.3, dy: 0, dz: 0.5 },
-            { dx: 0.15, dy: 1.2, dz: 0.3 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: 8.0,
-          hideY: 0,
-          hideZ: 0.35,
-          peekX: 9.15,
-          peekY: 0,
-          peekZ: 0.95,
-          altPeekDirs: [
-            { dx: 1.25, dy: 0, dz: 0.4 },
-            { dx: -0.15, dy: 1.2, dz: 0.3 },
-          ],
-        },
+      behavior,
+      hideX: x - halfW * 0.35,
+      hideY: y,
+      hideZ: hideZ - 0.5,
+      peekX: x - side - 0.2,
+      peekY: y,
+      peekZ: peekZ - 0.15,
+      altPeekDirs: [
+        { dx: -side * 0.85, dy: 0, dz: halfD + 0.85 },
+        { dx: 0.25, dy: topRise + 0.15, dz: halfD + 0.7 },
       ],
+      scaleMul: scaleMul * 0.96,
     },
-
-    // 2: Mid-Left Stacked Sacks / Cargo Crates (like the green sacks beside the left house!)
     {
-      id: 2,
-      kind: 'crate_left',
-      category: 'prop',
-      label: isHuman ? '西側貨箱草袋' : isSpirit ? '西側供箱' : '西側玉箱',
-      x: -7.1,
-      y: 0,
-      z: -2.05,
-      halfWidth: 1.85,
-      halfDepth: 0.85,
-      height: 1.55,
-      openings: [],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -7.6,
-          hideY: 0,
-          hideZ: -2.95,
-          peekX: -7.6,
-          peekY: 0.95,
-          peekZ: -2.75,
-          altPeekDirs: [
-            { dx: 0, dy: 0.95, dz: 0.2 },
-            { dx: -1.8, dy: 0, dz: 0.4 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: -6.3,
-          hideY: 0,
-          hideZ: -2.95,
-          peekX: -5.2,
-          peekY: 0,
-          peekZ: -2.4,
-          altPeekDirs: [
-            { dx: 1.2, dy: 0, dz: 0.5 },
-            { dx: 0, dy: 0.98, dz: 0.25 },
-          ],
-        },
-        {
-          behavior: 'prop_peek',
-          hideX: -9.8,
-          hideY: 0,
-          hideZ: -3.2,
-          peekX: -10.4,
-          peekY: 0,
-          peekZ: -1.8,
-          altPeekDirs: [{ dx: -0.8, dy: 0, dz: 1.3 }],
-        },
+      behavior,
+      hideX: x + halfW * 0.35,
+      hideY: y,
+      hideZ: hideZ - 0.5,
+      peekX: x + side + 0.2,
+      peekY: y,
+      peekZ: peekZ - 0.15,
+      altPeekDirs: [
+        { dx: side * 0.85, dy: 0, dz: halfD + 0.85 },
+        { dx: -0.25, dy: topRise + 0.15, dz: halfD + 0.7 },
       ],
+      scaleMul: scaleMul * 0.96,
     },
-
-    // 3: Main Building 1F Left Wall — houses TWO real recessed lower windows!
     {
-      id: 3,
-      kind: 'house_1f_left',
-      category: 'building',
-      label: `${housePrefix}下層窗牆`,
-      x: -6.0,
-      y: 0,
-      z: -4.7,
-      halfWidth: 3.35,
-      halfDepth: 1.15,
-      height: 4.0,
-      openings: [
-        { minX: -8.35, maxX: -6.65, minY: 1.65, maxY: 3.45 },
-        { minX: -5.35, maxX: -3.65, minY: 1.65, maxY: 3.45 },
+      behavior,
+      hideX: x,
+      hideY: y,
+      hideZ: hideZ - 1.05,
+      peekX: x,
+      peekY: y + topRise + 0.2,
+      peekZ: z - 0.1,
+      altPeekDirs: [
+        { dx: -side * 1.05, dy: 0.1, dz: halfD + 1.2 },
+        { dx: side * 1.05, dy: 0.1, dz: halfD + 1.2 },
       ],
-      debrisStyle: 'stone',
-      spots: [
-        // Left 1F window (exact match to left green circle pirate in window!)
-        {
-          behavior: 'window_1f',
-          hideX: -7.5,
-          hideY: 0.65,
-          hideZ: -5.4,
-          peekX: -7.5,
-          peekY: 1.75,
-          peekZ: -3.95,
-          scaleMul: 0.82,
-        },
-        // Inner-left 1F window
-        {
-          behavior: 'window_1f',
-          hideX: -4.5,
-          hideY: 0.65,
-          hideZ: -5.4,
-          peekX: -4.5,
-          peekY: 1.75,
-          peekZ: -3.95,
-          scaleMul: 0.82,
-        },
-        {
-          behavior: 'window_1f',
-          hideX: -7.45,
-          hideY: 0.55,
-          hideZ: -5.7,
-          peekX: -7.45,
-          peekY: 1.78,
-          peekZ: -3.92,
-          scaleMul: 0.8,
-        },
-        {
-          behavior: 'window_1f',
-          hideX: -4.55,
-          hideY: 0.55,
-          hideZ: -5.7,
-          peekX: -4.55,
-          peekY: 1.78,
-          peekZ: -3.92,
-          scaleMul: 0.8,
-        },
-      ],
-    },
-
-    // 4: Main Building 1F Center-Right Doorway & Porch Awning (demons burst out of doorway!)
-    {
-      id: 4,
-      kind: 'house_1f_right',
-      category: 'building',
-      label: `${housePrefix}正門廊柱`,
-      x: 0.25,
-      y: 0,
-      z: -4.7,
-      halfWidth: 2.95,
-      halfDepth: 1.15,
-      height: 4.0,
-      openings: [{ minX: -1.55, maxX: 0.95, minY: 0, maxY: 3.15 }],
-      debrisStyle: 'stone',
-      spots: [
-        // Charging out left-of-doorway (like middle green circle under fireball!)
-        {
-          behavior: 'doorway_rush',
-          hideX: -0.3,
-          hideY: 0,
-          hideZ: -5.65,
-          peekX: -2.25,
-          peekY: 0,
-          peekZ: -1.85,
-          altPeekDirs: [
-            { dx: -1.9, dy: 0, dz: 3.8 },
-            { dx: -0.3, dy: 0, dz: 3.4 },
-            { dx: 1.85, dy: 0, dz: 3.6 },
-          ],
-        },
-        // Charging out right-of-doorway by porch pillar (like blue-bandana runner!)
-        {
-          behavior: 'doorway_rush',
-          hideX: 0.2,
-          hideY: 0,
-          hideZ: -5.65,
-          peekX: 2.45,
-          peekY: 0,
-          peekZ: -1.4,
-          altPeekDirs: [
-            { dx: 2.25, dy: 0, dz: 4.2 },
-            { dx: 3.6, dy: 0, dz: 3.2 },
-            { dx: 0.6, dy: 0, dz: 3.5 },
-          ],
-        },
-        {
-          behavior: 'doorway_rush',
-          hideX: -0.65,
-          hideY: 0,
-          hideZ: -5.85,
-          peekX: -0.45,
-          peekY: 0,
-          peekZ: -2.4,
-        },
-        {
-          behavior: 'doorway_rush',
-          hideX: 0.6,
-          hideY: 0,
-          hideZ: -5.85,
-          peekX: 3.65,
-          peekY: 0,
-          peekZ: -2.5,
-        },
-      ],
-    },
-
-    // 5: Main Building 2F Upper Story (2 windows + hanging signboard + right-side balcony perch!)
-    {
-      id: 5,
-      kind: 'house_2f',
-      category: 'building',
-      label: `${housePrefix}二層樓閣`,
-      x: -3.0,
-      y: 4.0,
-      z: -4.75,
-      halfWidth: 6.25,
-      halfDepth: 1.2,
-      height: 3.7,
-      openings: [
-        { minX: -7.75, maxX: -5.75, minY: 4.95, maxY: 7.05 },
-        { minX: -2.95, maxX: -0.95, minY: 4.95, maxY: 7.05 },
-      ],
-      supportIds: [3, 4],
-      debrisStyle: 'wood',
-      spots: [
-        // 2F Left Window
-        {
-          behavior: 'window_2f',
-          hideX: -6.75,
-          hideY: 4.05,
-          hideZ: -5.5,
-          peekX: -6.75,
-          peekY: 5.05,
-          peekZ: -3.98,
-          scaleMul: 0.82,
-        },
-        // 2F Right Window
-        {
-          behavior: 'window_2f',
-          hideX: -1.95,
-          hideY: 4.05,
-          hideZ: -5.5,
-          peekX: -1.95,
-          peekY: 5.05,
-          peekZ: -3.98,
-          scaleMul: 0.82,
-        },
-        // Right overhanging signboard / veranda perch (matches upper-right green circle!)
-        {
-          behavior: 'balcony_sign',
-          hideX: 1.9,
-          hideY: 4.45,
-          hideZ: -5.4,
-          peekX: 2.35,
-          peekY: 4.75,
-          peekZ: -3.45,
-          altPeekDirs: [
-            { dx: 0.45, dy: 0.3, dz: 1.95 },
-            { dx: 1.45, dy: 0.1, dz: 1.8 },
-          ],
-          scaleMul: 0.86,
-        },
-        {
-          behavior: 'balcony_sign',
-          hideX: 1.4,
-          hideY: 4.4,
-          hideZ: -5.65,
-          peekX: 3.35,
-          peekY: 4.35,
-          peekZ: -3.55,
-          scaleMul: 0.84,
-        },
-      ],
-    },
-
-    // 6: Main Building Tiled Gable Roof (flying eaves + chimney ridge)
-    {
-      id: 6,
-      kind: 'house_roof',
-      category: 'building',
-      label: `${housePrefix}飛簷屋頂`,
-      x: -3.0,
-      y: 7.7,
-      z: -4.75,
-      halfWidth: 6.9,
-      halfDepth: 1.65,
-      height: 3.05,
-      openings: [],
-      supportIds: [5],
-      debrisStyle: 'tile',
-      spots: [
-        {
-          behavior: 'roof_ridge',
-          hideX: -5.8,
-          hideY: 7.5,
-          hideZ: -6.2,
-          peekX: -5.6,
-          peekY: 8.65,
-          peekZ: -4.4,
-          scaleMul: 0.8,
-        },
-        {
-          behavior: 'roof_ridge',
-          hideX: -0.6,
-          hideY: 7.5,
-          hideZ: -6.2,
-          peekX: -0.8,
-          peekY: 8.85,
-          peekZ: -4.3,
-          scaleMul: 0.8,
-        },
-        {
-          behavior: 'roof_ridge',
-          hideX: -3.1,
-          hideY: 8.1,
-          hideZ: -6.3,
-          peekX: -3.1,
-          peekY: 9.75,
-          peekZ: -4.2,
-          scaleMul: 0.82,
-        },
-      ],
-    },
-
-    // 7: Right-Side Receding Street Row-House (matches blue/red townhouses behind alley!)
-    {
-      id: 7,
-      kind: 'side_house',
-      category: 'building',
-      label: isHuman ? '長街客舍' : isSpirit ? '長街幽閣' : '仙街偏殿',
-      x: 5.45,
-      y: 0,
-      z: -9.6,
-      halfWidth: 2.35,
-      halfDepth: 1.65,
-      height: 6.4,
-      openings: [{ minX: 4.45, maxX: 6.45, minY: 3.1, maxY: 4.9 }],
-      debrisStyle: 'tile',
-      spots: [
-        {
-          behavior: 'window_2f',
-          hideX: 5.45,
-          hideY: 2.4,
-          hideZ: -10.3,
-          peekX: 5.45,
-          peekY: 3.3,
-          peekZ: -8.1,
-          scaleMul: 0.85,
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 6.2,
-          hideY: 0,
-          hideZ: -10.9,
-          peekX: 7.95,
-          peekY: 0,
-          peekZ: -7.4,
-          altPeekDirs: [
-            { dx: 1.7, dy: 0, dz: 3.5 },
-            { dx: 2.8, dy: 0, dz: 4.5 },
-          ],
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 4.2,
-          hideY: 0,
-          hideZ: -10.6,
-          peekX: 4.75,
-          peekY: 0,
-          peekZ: -5.8,
-        },
-        {
-          behavior: 'roof_ridge',
-          hideX: 5.5,
-          hideY: 5.5,
-          hideZ: -10.8,
-          peekX: 5.5,
-          peekY: 6.6,
-          peekZ: -9.0,
-          scaleMul: 0.78,
-        },
-      ],
-    },
-
-    // 8: Far-Right Alley Barricade & Bushes (matches far-right green circle shooter!)
-    {
-      id: 8,
-      kind: 'alley_cover',
-      category: 'prop',
-      label: isHuman ? '巷口木箱草叢' : isSpirit ? '巷口斷柵' : '巷口玉欄',
-      x: 11.1,
-      y: 0,
-      z: -6.8,
-      halfWidth: 2.05,
-      halfDepth: 1.05,
-      height: 1.75,
-      openings: [],
-      debrisStyle: 'foliage',
-      spots: [
-        {
-          behavior: 'alley_peek',
-          hideX: 11.4,
-          hideY: 0,
-          hideZ: -8.0,
-          peekX: 9.75,
-          peekY: 0,
-          peekZ: -5.9,
-          altPeekDirs: [
-            { dx: -1.65, dy: 0, dz: 2.1 },
-            { dx: 0.0, dy: 1.05, dz: 0.7 },
-          ],
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 10.6,
-          hideY: 0,
-          hideZ: -8.4,
-          peekX: 10.9,
-          peekY: 1.05,
-          peekZ: -7.2,
-          altPeekDirs: [
-            { dx: 0.3, dy: 1.05, dz: 1.2 },
-            { dx: -2.1, dy: 0, dz: 2.6 },
-          ],
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 12.1,
-          hideY: 0,
-          hideZ: -8.6,
-          peekX: 12.15,
-          peekY: 0,
-          peekZ: -4.9,
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 10.1,
-          hideY: 0,
-          hideZ: -9.1,
-          peekX: 8.55,
-          peekY: 0,
-          peekZ: -4.8,
-        },
-      ],
+      scaleMul: scaleMul * 0.92,
     },
   ];
+}
+
+function makeKioskSpots(x: number, y: number, z: number): AmbushSpotSpec[] {
+  const lean = x <= 0 ? 1 : -1;
+  return [
+    {
+      behavior: y > 1 ? 'window_2f' : 'window_1f',
+      hideX: x,
+      hideY: y + 0.85,
+      hideZ: z - 0.85,
+      peekX: x,
+      peekY: y + 1.05,
+      peekZ: z + 0.32,
+      altPeekDirs: [
+        { dx: 0, dy: 0.22, dz: 1.18 },
+        { dx: lean * 0.45, dy: 0.2, dz: 1.18 },
+      ],
+      scaleMul: 0.86,
+    },
+    {
+      behavior: 'balcony_sign',
+      hideX: x + lean * 1.2,
+      hideY: y + 1.85,
+      hideZ: z - 0.55,
+      peekX: x + lean * 2.15,
+      peekY: y + 1.95,
+      peekZ: z + 0.45,
+      scaleMul: 0.82,
+    },
+    {
+      behavior: 'roof_ridge',
+      hideX: x - lean * 0.5,
+      hideY: y + 3.05,
+      hideZ: z - 0.75,
+      peekX: x - lean * 0.35,
+      peekY: y + 3.55,
+      peekZ: z + 0.25,
+      scaleMul: 0.84,
+    },
+    {
+      behavior: y > 1 ? 'window_2f' : 'doorway_rush',
+      hideX: x - lean * 1.1,
+      hideY: y,
+      hideZ: z - 0.9,
+      peekX: x + lean * 2.35,
+      peekY: y,
+      peekZ: z + 0.6,
+      scaleMul: 0.88,
+    },
+  ];
+}
+
+function makeArchSpots(x: number, z: number): AmbushSpotSpec[] {
+  return [
+    {
+      behavior: 'doorway_rush',
+      hideX: x,
+      hideY: 0,
+      hideZ: z - 1.3,
+      peekX: x,
+      peekY: 0,
+      peekZ: z + 0.45,
+      altPeekDirs: [
+        { dx: 0, dy: 0, dz: 1.75 },
+        { dx: -0.45, dy: 0, dz: 1.8 },
+        { dx: 0.45, dy: 0, dz: 1.8 },
+      ],
+      scaleMul: 0.92,
+    },
+    {
+      behavior: 'prop_peek',
+      hideX: x - 1.45,
+      hideY: 0,
+      hideZ: z - 0.9,
+      peekX: x - 2.45,
+      peekY: 0,
+      peekZ: z + 0.2,
+      scaleMul: 0.9,
+    },
+    {
+      behavior: 'prop_peek',
+      hideX: x + 1.45,
+      hideY: 0,
+      hideZ: z - 0.9,
+      peekX: x + 2.45,
+      peekY: 0,
+      peekZ: z + 0.2,
+      scaleMul: 0.9,
+    },
+    {
+      behavior: 'roof_ridge',
+      hideX: x,
+      hideY: 3.15,
+      hideZ: z - 0.8,
+      peekX: x,
+      peekY: 3.65,
+      peekZ: z + 0.15,
+      scaleMul: 0.82,
+    },
+  ];
+}
+
+function makeRuinWallSpots(x: number, z: number): AmbushSpotSpec[] {
+  return [
+    {
+      behavior: 'window_1f',
+      hideX: x,
+      hideY: 0.72,
+      hideZ: z - 0.9,
+      peekX: x,
+      peekY: 0.92,
+      peekZ: z + 0.28,
+      scaleMul: 0.86,
+    },
+    {
+      behavior: 'prop_peek',
+      hideX: x - 1.2,
+      hideY: 0,
+      hideZ: z - 0.95,
+      peekX: x - 2.45,
+      peekY: 0,
+      peekZ: z + 0.25,
+      scaleMul: 0.9,
+    },
+    {
+      behavior: 'prop_peek',
+      hideX: x + 1.2,
+      hideY: 0,
+      hideZ: z - 0.95,
+      peekX: x + 2.45,
+      peekY: 0,
+      peekZ: z + 0.25,
+      scaleMul: 0.9,
+    },
+    {
+      behavior: 'prop_peek',
+      hideX: x,
+      hideY: 1.55,
+      hideZ: z - 0.85,
+      peekX: x + 0.25,
+      peekY: 2.25,
+      peekZ: z + 0.15,
+      scaleMul: 0.84,
+    },
+  ];
+}
+
+function makeSpec(
+  id: number,
+  kind: DestructibleKind,
+  label: string,
+  x: number,
+  z: number,
+  opts?: { y?: number; supportIds?: number[]; debris?: 'wood' | 'stone' | 'tile' | 'foliage' },
+): DestructibleSpec {
+  const y = opts?.y ?? 0;
+  const supportIds = opts?.supportIds;
+
+  switch (kind) {
+    case 'barrel_left':
+    case 'barrel_right':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.04,
+        halfDepth: 0.96,
+        height: 1.94,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'wood',
+        spots: makePropSpots(x, y, z, 1.04, 0.96, 1.94, 'prop_peek', 0.9),
+      };
+    case 'crate_left':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.42,
+        halfDepth: 1.02,
+        height: 2.02,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'wood',
+        spots: makePropSpots(x, y, z, 1.42, 1.02, 2.02, 'prop_peek', 0.9),
+      };
+    case 'alley_cover':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.65,
+        halfDepth: 0.95,
+        height: 1.85,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'foliage',
+        spots: makePropSpots(x, y, z, 1.65, 0.95, 1.85, 'alley_peek', 0.88),
+      };
+    case 'stone_lantern':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 0.98,
+        halfDepth: 0.92,
+        height: 2.92,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makePropSpots(x, y, z, 0.98, 0.92, 2.55, 'prop_peek', 0.88),
+      };
+    case 'rock_boulder':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.55,
+        halfDepth: 1.1,
+        height: 2.28,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makePropSpots(x, y, z, 1.55, 1.1, 2.25, 'prop_peek', 0.9),
+      };
+    case 'bamboo_fence':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.85,
+        halfDepth: 0.58,
+        height: 2.35,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'foliage',
+        spots: makePropSpots(x, y, z, 1.85, 0.58, 2.25, 'alley_peek', 0.88),
+      };
+    case 'barricade':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.82,
+        halfDepth: 0.72,
+        height: 2.05,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'wood',
+        spots: makePropSpots(x, y, z, 1.82, 0.72, 2.0, 'alley_peek', 0.9),
+      };
+    case 'totem_pillar':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 0.96,
+        halfDepth: 0.92,
+        height: 4.35,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: [
+          ...makePropSpots(x, y, z, 0.96, 0.92, 2.8, 'prop_peek', 0.88).slice(0, 3),
+          {
+            behavior: 'roof_ridge',
+            hideX: x,
+            hideY: y + 3.65,
+            hideZ: z - 0.75,
+            peekX: x,
+            peekY: y + 4.18,
+            peekZ: z + 0.15,
+            scaleMul: 0.82,
+          },
+        ],
+      };
+    case 'bronze_cauldron':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.28,
+        halfDepth: 1.15,
+        height: 2.45,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makePropSpots(x, y, z, 1.28, 1.15, 2.35, 'prop_peek', 0.9),
+      };
+    case 'jade_balustrade':
+      return {
+        id,
+        kind,
+        category: 'prop',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 1.92,
+        halfDepth: 0.56,
+        height: 1.72,
+        openings: [],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makePropSpots(x, y, z, 1.92, 0.56, 1.72, 'prop_peek', 0.9),
+      };
+    case 'stone_arch':
+      return {
+        id,
+        kind,
+        category: 'building',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 2.05,
+        halfDepth: 0.82,
+        height: 3.95,
+        openings: [{ minX: x - 0.96, maxX: x + 0.96, minY: y + 0.05, maxY: y + 2.75 }],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makeArchSpots(x, z),
+      };
+    case 'ruin_wall':
+      return {
+        id,
+        kind,
+        category: 'building',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 2.0,
+        halfDepth: 0.65,
+        height: 2.75,
+        openings: [{ minX: x - 0.72, maxX: x + 0.72, minY: y + 0.85, maxY: y + 2.25 }],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'stone',
+        spots: makeRuinWallSpots(x, z),
+      };
+    case 'side_house':
+      return {
+        id,
+        kind,
+        category: 'building',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 2.35,
+        halfDepth: 1.55,
+        height: 6.2,
+        openings: [{ minX: x - 0.95, maxX: x + 0.95, minY: y + 3.0, maxY: y + 4.85 }],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'tile',
+        spots: [
+          {
+            behavior: 'window_2f',
+            hideX: x,
+            hideY: y + 2.4,
+            hideZ: z - 0.9,
+            peekX: x,
+            peekY: y + 3.3,
+            peekZ: z + 1.35,
+            scaleMul: 0.84,
+          },
+          {
+            behavior: 'alley_peek',
+            hideX: x - 1.2,
+            hideY: y,
+            hideZ: z - 1.1,
+            peekX: x - 2.9,
+            peekY: y,
+            peekZ: z + 1.2,
+            scaleMul: 0.88,
+          },
+          {
+            behavior: 'alley_peek',
+            hideX: x + 1.2,
+            hideY: y,
+            hideZ: z - 1.1,
+            peekX: x + 2.9,
+            peekY: y,
+            peekZ: z + 1.2,
+            scaleMul: 0.88,
+          },
+          {
+            behavior: 'roof_ridge',
+            hideX: x,
+            hideY: y + 5.3,
+            hideZ: z - 1.1,
+            peekX: x,
+            peekY: y + 6.35,
+            peekZ: z + 0.35,
+            scaleMul: 0.78,
+          },
+        ],
+      };
+    case 'kiosk_pavilion':
+    default:
+      return {
+        id,
+        kind: 'kiosk_pavilion',
+        category: 'building',
+        label,
+        x,
+        y,
+        z,
+        halfWidth: 2.05,
+        halfDepth: 1.25,
+        height: 3.95,
+        openings: [{ minX: x - 1.02, maxX: x + 1.02, minY: y + 0.72, maxY: y + 2.65 }],
+        supportIds,
+        debrisStyle: opts?.debris ?? 'tile',
+        spots: makeKioskSpots(x, y, z),
+      };
+  }
+}
+
+/**
+ * Returns a bespoke 9-piece destructible layout for each of the 9 stages,
+ * framing the open central vista of each stage's hand-painted ink-wash backdrop
+ * so iconic landmarks stay unobstructed while preserving multi-elevation arcade gameplay.
+ */
+export function buildDestructibleLayout(stage: StageConfig): DestructibleSpec[] {
+  switch (stage.id) {
+    case 1:
+      // 壹・青雲山腳 — Keep central winding stone steps & vermilion mountain gate wide open!
+      return [
+        makeSpec(0, 'barrel_left', '左前酒桶', -7.2, 2.5, { debris: 'wood' }),
+        makeSpec(1, 'barrel_right', '右前酒桶', 7.2, 2.5, { debris: 'wood' }),
+        makeSpec(2, 'crate_left', '山道茶箱', -4.7, -1.6, { debris: 'wood' }),
+        makeSpec(3, 'rock_boulder', '階畔青苔岩', 4.9, -1.8, { debris: 'stone' }),
+        makeSpec(4, 'rock_boulder', '左崖青石岩', -8.8, -1.8, { debris: 'stone' }),
+        makeSpec(5, 'barricade', '古松木柵', 8.5, -1.9, { debris: 'wood' }),
+        makeSpec(6, 'kiosk_pavilion', '山門左亭閣', -8.2, -6.2, { debris: 'tile' }),
+        makeSpec(7, 'kiosk_pavilion', '松林右望亭', 8.4, -6.2, { debris: 'tile' }),
+        makeSpec(8, 'alley_cover', '松蔭灌木堆', 11.2, -4.4, { debris: 'foliage' }),
+      ];
+
+    case 2:
+      // 貳・迷霧竹林 — Symmetrical mossy stone lanterns & bamboo fences framing the flagstone path!
+      return [
+        makeSpec(0, 'stone_lantern', '前左石燈籠', -6.6, 2.7, { debris: 'stone' }),
+        makeSpec(1, 'stone_lantern', '前右石燈籠', 6.6, 2.7, { debris: 'stone' }),
+        makeSpec(2, 'stone_lantern', '中左石燈籠', -5.2, -1.9, { debris: 'stone' }),
+        makeSpec(3, 'stone_lantern', '中右石燈籠', 5.2, -1.9, { debris: 'stone' }),
+        makeSpec(4, 'bamboo_fence', '左岸青竹籬', -9.2, -0.8, { debris: 'foliage' }),
+        makeSpec(5, 'bamboo_fence', '右岸青竹籬', 9.2, -0.8, { debris: 'foliage' }),
+        makeSpec(6, 'barrel_left', '竹釀藥酒桶', -8.9, 3.0, { debris: 'wood' }),
+        makeSpec(7, 'kiosk_pavilion', '竹軒觀霧亭', -8.6, -6.4, { debris: 'tile' }),
+        makeSpec(8, 'alley_cover', '密竹石叢', 8.6, -5.8, { debris: 'foliage' }),
+      ];
+
+    case 3:
+      // 參・古剎荒村 — Left-flank 2-story stacked ruin watch-house (chain collapse!) + right broken stone archway & cottage, keeping hilltop temple & crescent moon open!
+      return [
+        makeSpec(0, 'barrel_left', '左前舊酒桶', -6.9, 2.6, { debris: 'wood' }),
+        makeSpec(1, 'barrel_right', '右前舊酒桶', 7.4, 2.6, { debris: 'wood' }),
+        makeSpec(2, 'ruin_wall', '荒村左殘垣', -4.9, -1.4, { debris: 'stone' }),
+        makeSpec(3, 'ruin_wall', '荒村破樓一樓', -9.0, -5.2, { debris: 'stone' }),
+        makeSpec(4, 'kiosk_pavilion', '荒村破樓二樓', -9.0, -5.2, {
+          y: 2.55,
+          supportIds: [3],
+          debris: 'tile',
+        }),
+        makeSpec(5, 'stone_arch', '殘破石牌坊', 5.3, -2.2, { debris: 'stone' }),
+        makeSpec(6, 'crate_left', '棄置破木箱', 9.2, -0.9, { debris: 'wood' }),
+        makeSpec(7, 'side_house', '古村東側屋', 9.4, -7.8, { debris: 'tile' }),
+        makeSpec(8, 'alley_cover', '枯藤雜草堆', 11.4, -4.0, { debris: 'foliage' }),
+      ];
+
+    case 4:
+      // 肆・幽冥渡口 — Dark cyan pier, mossy gate left, jade soul lanterns & black reefs keeping ferry boat & green wisps open!
+      return [
+        makeSpec(0, 'barrel_left', '左前鎮魂甕', -7.2, 2.6, { debris: 'stone' }),
+        makeSpec(1, 'barrel_right', '右前鎮魂甕', 7.2, 2.6, { debris: 'stone' }),
+        makeSpec(2, 'barricade', '腐木棧橋柵', -6.5, -1.5, { debris: 'wood' }),
+        makeSpec(3, 'stone_arch', '幽冥鬼門坊', -8.0, -5.8, { debris: 'stone' }),
+        makeSpec(4, 'stone_lantern', '渡口鬼火燈', -4.1, -3.5, { debris: 'stone' }),
+        makeSpec(5, 'crate_left', '沉船靈木箱', 4.6, -1.8, { debris: 'wood' }),
+        makeSpec(6, 'rock_boulder', '黑水礁石', 8.4, -2.0, { debris: 'stone' }),
+        makeSpec(7, 'kiosk_pavilion', '幽魂望樓', 8.9, -6.3, { debris: 'tile' }),
+        makeSpec(8, 'rock_boulder', '冥岸鬼岩', 11.4, -4.8, { debris: 'stone' }),
+      ];
+
+    case 5:
+      // 伍・萬妖荒原 — Ancient carved runic totem pillars & black desert boulders echoing the painting!
+      return [
+        makeSpec(0, 'barrel_left', '荒原皮囊桶', -7.6, 2.7, { debris: 'wood' }),
+        makeSpec(1, 'crate_left', '行軍破木箱', 7.6, 2.5, { debris: 'wood' }),
+        makeSpec(2, 'totem_pillar', '左翼圖騰柱', -7.4, -2.4, { debris: 'stone' }),
+        makeSpec(3, 'totem_pillar', '右翼圖騰柱', 7.4, -2.4, { debris: 'stone' }),
+        makeSpec(4, 'rock_boulder', '黑曜沙岩', -4.5, -1.2, { debris: 'stone' }),
+        makeSpec(5, 'rock_boulder', '裂風巨石', 4.6, -1.5, { debris: 'stone' }),
+        makeSpec(6, 'totem_pillar', '遠古荒碑', -5.6, -7.0, { debris: 'stone' }),
+        makeSpec(7, 'rock_boulder', '斷崖黑岩', -10.2, -5.2, { debris: 'stone' }),
+        makeSpec(8, 'barricade', '枯骨木柵', 9.6, -5.6, { debris: 'wood' }),
+      ];
+
+    case 6:
+      // 陸・蓬萊仙島 — Carved crane huabiao pillars, teal cliff pavilion & jade lanterns framing cloud sea & suspended stair bridge!
+      return [
+        makeSpec(0, 'barrel_left', '雲海仙釀罇', -7.3, 2.6, { debris: 'stone' }),
+        makeSpec(1, 'barrel_right', '青玉靈泉甕', 7.3, 2.6, { debris: 'stone' }),
+        makeSpec(2, 'totem_pillar', '前右仙鶴柱', 4.9, -1.6, { debris: 'stone' }),
+        makeSpec(3, 'totem_pillar', '守崖華表柱', 9.4, -2.0, { debris: 'stone' }),
+        makeSpec(4, 'stone_lantern', '懸橋青玉燈', -4.7, -2.0, { debris: 'stone' }),
+        makeSpec(5, 'stone_lantern', '仙崖玉燈', 7.4, -5.8, { debris: 'stone' }),
+        makeSpec(6, 'kiosk_pavilion', '懸崖觀雲亭', -8.8, -5.6, { debris: 'tile' }),
+        makeSpec(7, 'rock_boulder', '蒼松浮岩', -9.4, -0.7, { debris: 'stone' }),
+        makeSpec(8, 'totem_pillar', '雲橋石柱', -5.2, -7.2, { debris: 'stone' }),
+      ];
+
+    case 7:
+      // 柒・南天門前 — White jade railings, golden thunder-pattern cauldrons & side gatehouse leaving South Heaven Gate wide open!
+      return [
+        makeSpec(0, 'jade_balustrade', '左前白玉欄', -6.8, 2.6, { debris: 'stone' }),
+        makeSpec(1, 'jade_balustrade', '右前白玉欄', 6.8, 2.6, { debris: 'stone' }),
+        makeSpec(2, 'bronze_cauldron', '左尊雷紋鼎', -5.5, -1.8, { debris: 'stone' }),
+        makeSpec(3, 'bronze_cauldron', '右尊雷紋鼎', 5.7, -1.8, { debris: 'stone' }),
+        makeSpec(4, 'barrel_left', '左金箍玉罇', -9.5, 0.8, { debris: 'stone' }),
+        makeSpec(5, 'barrel_right', '右金箍玉罇', 9.5, 0.8, { debris: 'stone' }),
+        makeSpec(6, 'kiosk_pavilion', '守門仙亭', -8.9, -6.0, { debris: 'tile' }),
+        makeSpec(7, 'totem_pillar', '蟠龍金華表', 9.6, -5.6, { debris: 'stone' }),
+        makeSpec(8, 'stone_lantern', '南天玉燈', -4.6, -6.8, { debris: 'stone' }),
+      ];
+
+    case 8:
+      // 捌・瑤池幻境 — Golden lotus vessels, twin lakeside pavilions & jade railings framing the mirror pond & golden rune circles!
+      return [
+        makeSpec(0, 'barrel_left', '左金蓮玉缸', -7.2, 2.7, { debris: 'stone' }),
+        makeSpec(1, 'barrel_right', '右金蓮玉缸', 7.2, 2.7, { debris: 'stone' }),
+        makeSpec(2, 'stone_lantern', '左畔蓮花燈', -5.3, -1.6, { debris: 'stone' }),
+        makeSpec(3, 'stone_lantern', '右畔蓮花燈', 5.3, -1.6, { debris: 'stone' }),
+        makeSpec(4, 'jade_balustrade', '左水榭玉欄', -9.3, 0.2, { debris: 'stone' }),
+        makeSpec(5, 'jade_balustrade', '右水榭玉欄', 9.3, 0.2, { debris: 'stone' }),
+        makeSpec(6, 'kiosk_pavilion', '西岸水榭亭', -8.8, -5.8, { debris: 'tile' }),
+        makeSpec(7, 'kiosk_pavilion', '東岸水榭亭', 8.8, -5.8, { debris: 'tile' }),
+        makeSpec(8, 'bronze_cauldron', '金絲香爐鼎', 5.4, -6.0, { debris: 'stone' }),
+      ];
+
+    case 9:
+    default:
+      // 玖・九重天巔 — Symmetrical grand cauldrons, jade railings & huabiao pillars leaving the glowing Taiji Bagua circle & heavenly palace open for the Boss!
+      return [
+        makeSpec(0, 'jade_balustrade', '左壇白玉欄', -7.3, 2.7, { debris: 'stone' }),
+        makeSpec(1, 'jade_balustrade', '右壇白玉欄', 7.3, 2.7, { debris: 'stone' }),
+        makeSpec(2, 'bronze_cauldron', '左鎮殿雷紋鼎', -5.9, -1.4, { debris: 'stone' }),
+        makeSpec(3, 'bronze_cauldron', '右鎮殿雷紋鼎', 5.9, -1.4, { debris: 'stone' }),
+        makeSpec(4, 'barrel_left', '赤金靈酒罇', -9.7, 0.8, { debris: 'stone' }),
+        makeSpec(5, 'barrel_right', '赤金仙露罇', 9.7, 0.8, { debris: 'stone' }),
+        makeSpec(6, 'totem_pillar', '左天宮華表', -5.4, -6.3, { debris: 'stone' }),
+        makeSpec(7, 'totem_pillar', '右天宮華表', 5.4, -6.3, { debris: 'stone' }),
+        makeSpec(8, 'kiosk_pavilion', '九霄偏殿樓', -9.5, -5.8, { debris: 'tile' }),
+      ];
+  }
 }
 
 function makeCanvasTexture(
@@ -1894,8 +2018,614 @@ export function createDestructibleMesh(
       blk.rotation.set(0.12, i * 0.7, 0.14);
       rubbleGroup.add(blk);
     }
+  } else if (spec.kind === 'stone_lantern') {
+    // Mossy ancient Chinese / mountain stone lantern (石燈籠)
+    const isJade = stage.themeId === 'ghost_ferry' || stage.themeId === 'penglai_island';
+    const mossMat = regStd({
+      color: isJade ? 0x2f5f57 : 0x526d44,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    const base = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.76, 0.92, 0.42, 6)), stoneMat);
+    base.position.y = 0.21;
+    base.castShadow = true;
+    addInkOutline(base, 1.04);
+    body.add(base);
+
+    const shaft = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.32, 0.44, 1.28, 6)), quoinMat);
+    shaft.position.y = 1.02;
+    shaft.castShadow = true;
+    addInkOutline(shaft, 1.04);
+    body.add(shaft);
+
+    const tray = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.72, 0.42, 0.28, 6)), stoneMat);
+    tray.position.y = 1.72;
+    addInkOutline(tray, 1.04);
+    body.add(tray);
+
+    // Firebox frame + glowing spirit flame core
+    const core = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.48, 6)), glowMat);
+    core.position.y = 2.08;
+    chipStage3.add(core);
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      const post = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.12, 0.52, 0.12)), stoneMat);
+      post.position.set(Math.cos(a) * 0.4, 2.08, Math.sin(a) * 0.4);
+      addInkOutline(post, 1.06);
+      body.add(post);
+    }
+
+    // Curved overhanging pagoda roof cap + finial
+    const cap = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.98, 0.56, 6)), stoneMat);
+    cap.position.y = 2.58;
+    cap.castShadow = true;
+    addInkOutline(cap, 1.04);
+    chipStage2.add(cap);
+
+    const mossCap = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.42, 0)), mossMat);
+    mossCap.scale.set(1.4, 0.35, 1.1);
+    mossCap.position.set(-0.22, 2.62, 0.18);
+    chipStage1.add(mossCap);
+
+    const finial = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.18, 8, 6)), goldTrimMat);
+    finial.scale.set(1, 1.3, 1);
+    finial.position.y = 2.94;
+    chipStage1.add(finial);
+
+    addCrackWeb(crackStage1, 0, 1.05, 0.45, 0.58);
+    addCrackWeb(crackStage2, 0.12, 1.72, 0.58, 0.65);
+    addCrackWeb(crackStage3, -0.08, 0.9, 0.48, 0.82, true);
+
+    for (let i = 0; i < 5; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.48, 0.18, 0.44)), i % 2 ? stoneMat : quoinMat);
+      blk.position.set(-0.68 + i * 0.34, 0.1, (i % 2 ? 0.2 : -0.2));
+      blk.rotation.y = i * 0.85;
+      rubbleGroup.add(blk);
+    }
+  } else if (spec.kind === 'rock_boulder') {
+    // Layered angular ink-wash boulder cluster with moss/pine accent
+    const darkRock = regStd({
+      color:
+        stage.themeId === 'ghost_ferry'
+          ? 0x243336
+          : stage.themeId === 'demon_wasteland'
+            ? 0x3b332b
+            : pal.stoneBase,
+      map: textures.wall,
+      roughness: 0.94,
+      metalness: 0.04,
+    });
+    const main = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(1.22, 0)), darkRock);
+    main.scale.set(1.18, 1.02, 0.78);
+    main.position.set(-0.15, 1.02, 0);
+    main.rotation.set(0.22, 0.45, -0.16);
+    main.castShadow = true;
+    addInkOutline(main, 1.04);
+    body.add(main);
+
+    const spire = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.86, 0)), quoinMat);
+    spire.scale.set(0.82, 1.32, 0.7);
+    spire.position.set(0.75, 1.12, -0.15);
+    spire.rotation.set(-0.18, 0.8, 0.25);
+    spire.castShadow = true;
+    addInkOutline(spire, 1.04);
+    chipStage2.add(spire);
+
+    const low = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.68, 0)), darkRock);
+    low.scale.set(1.25, 0.65, 0.9);
+    low.position.set(-0.88, 0.42, 0.25);
+    addInkOutline(low, 1.04);
+    chipStage3.add(low);
+
+    if (stage.themeId !== 'demon_wasteland') {
+      const tuft = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.55, 1)), foliageMat);
+      tuft.scale.set(1.4, 0.52, 0.95);
+      tuft.position.set(0.08, 1.98, 0.05);
+      addInkOutline(tuft, 1.04);
+      chipStage1.add(tuft);
+    } else {
+      const peak = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.42, 0.95, 5)), darkRock);
+      peak.position.set(-0.1, 2.15, -0.05);
+      peak.rotation.z = -0.25;
+      addInkOutline(peak, 1.05);
+      chipStage1.add(peak);
+    }
+
+    addCrackWeb(crackStage1, -0.1, 1.1, 0.95, 0.75);
+    addCrackWeb(crackStage2, 0.55, 0.95, 0.85, 0.85);
+    addCrackWeb(crackStage3, -0.25, 0.85, 0.98, 1.05, true);
+
+    for (let i = 0; i < 6; i++) {
+      const ch = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.28 + (i % 2) * 0.1, 0)), darkRock);
+      ch.scale.set(1.2, 0.45, 0.9);
+      ch.position.set(-1.0 + i * 0.42, 0.14, (i % 3 - 1) * 0.28);
+      rubbleGroup.add(ch);
+    }
+  } else if (spec.kind === 'bamboo_fence') {
+    // Tied ink-wash bamboo screen barricade (青竹籬柵)
+    const bambooMat = regStd({
+      color: 0x6f8b67,
+      roughness: 0.64,
+      metalness: 0.06,
+    });
+    const knotMat = regStd({ color: 0x3b4935, roughness: 0.82 });
+    const count = 8;
+    for (let i = 0; i < count; i++) {
+      const bx = -1.6 + (i / (count - 1)) * 3.2;
+      const bh = 1.9 + ((i * 3) % 4) * 0.18;
+      const parent = i === 0 || i === count - 1 ? chipStage1 : i % 3 === 0 ? chipStage2 : body;
+      const stalk = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.14, 0.16, bh, 7)), bambooMat);
+      stalk.position.set(bx, bh * 0.5, (i % 2) * 0.08 - 0.04);
+      stalk.rotation.z = (i - 3.5) * 0.015;
+      stalk.castShadow = true;
+      addInkOutline(stalk, 1.06, 1.015, 1.06);
+      parent.add(stalk);
+
+      for (const ny of [0.65, 1.3]) {
+        const ring = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.15, 0.025, 5, 8)), knotMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(bx, ny, (i % 2) * 0.08 - 0.04);
+        parent.add(ring);
+      }
+    }
+    for (const ry of [0.58, 1.48]) {
+      const rail = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.09, 0.09, 3.65, 7)), timberMat);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, ry, 0.16);
+      addInkOutline(rail, 1.03);
+      (ry > 1 ? chipStage3 : body).add(rail);
+    }
+    // Leafy bamboo sprays
+    for (const [lx, ly] of [[-1.1, 2.15], [0.95, 2.22]]) {
+      const leaf = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.52, 0)), foliageMat);
+      leaf.scale.set(1.45, 0.45, 0.7);
+      leaf.position.set(lx, ly, 0.08);
+      addInkOutline(leaf, 1.04);
+      chipStage1.add(leaf);
+    }
+
+    addCrackWeb(crackStage1, -0.5, 1.05, 0.28, 0.65);
+    addCrackWeb(crackStage2, 0.55, 1.15, 0.28, 0.8);
+    addCrackWeb(crackStage3, 0, 0.95, 0.3, 0.96, true);
+
+    for (let i = 0; i < 6; i++) {
+      const seg = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.1, 0.1, 0.85, 6)), bambooMat);
+      seg.rotation.set(0, i * 0.65, Math.PI / 2);
+      seg.position.set(-1.1 + i * 0.44, 0.1, (i % 2 ? 0.22 : -0.22));
+      rubbleGroup.add(seg);
+    }
+  } else if (spec.kind === 'barricade') {
+    // Timber stake & nailed plank barricade (木柵欄)
+    for (let i = 0; i < 6; i++) {
+      const px = -1.5 + i * 0.6;
+      const ph = 1.65 + (i % 2) * 0.38;
+      const post = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.15, 0.19, ph, 7)), pillarMat);
+      post.position.set(px, ph * 0.5, 0);
+      post.rotation.z = ((i % 3) - 1) * 0.07;
+      post.castShadow = true;
+      addInkOutline(post, 1.05, 1.02, 1.05);
+      (i === 0 || i === 5 ? chipStage2 : body).add(post);
+
+      const tip = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.155, 0.32, 7)), timberMat);
+      tip.position.set(px, ph + 0.14, 0);
+      chipStage1.add(tip);
+    }
+    for (const [py, rot] of [[0.62, 0.04], [1.28, -0.05]]) {
+      const plank = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.45, 0.32, 0.14)), barrelMat);
+      plank.position.set(0, py, 0.2);
+      plank.rotation.z = rot;
+      addInkOutline(plank, 1.03);
+      (py > 1 ? chipStage3 : body).add(plank);
+    }
+    addCrackWeb(crackStage1, -0.55, 0.9, 0.32, 0.68);
+    addCrackWeb(crackStage2, 0.65, 1.05, 0.32, 0.82);
+    addCrackWeb(crackStage3, 0.0, 0.88, 0.34, 1.0, true);
+
+    for (let i = 0; i < 6; i++) {
+      const p = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.88, 0.14, 0.24)), i % 2 ? barrelMat : timberMat);
+      p.position.set(-1.1 + i * 0.45, 0.09, (i % 2 ? 0.25 : -0.2));
+      p.rotation.y = i * 0.72;
+      rubbleGroup.add(p);
+    }
+  } else if (spec.kind === 'totem_pillar') {
+    // Tall carved runic totem pillar / crane Huabiao (古老圖騰柱 / 仙鶴華表)
+    const isHuabiao = stage.themeId === 'penglai_island' || stage.realm === '仙界';
+    const shaftMat = regStd({
+      color: isHuabiao ? 0xdfd8c7 : stage.themeId === 'demon_wasteland' ? 0x8f7a5a : pal.stoneQuoin,
+      map: textures.wall,
+      roughness: isHuabiao ? 0.68 : 0.92,
+      metalness: isHuabiao ? 0.12 : 0.05,
+    });
+
+    const plinth = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.68, 0.56, 1.52)), stoneMat);
+    plinth.position.y = 0.28;
+    plinth.castShadow = true;
+    addInkOutline(plinth, 1.04);
+    body.add(plinth);
+
+    const step2 = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.26, 0.34, 1.18)), quoinMat);
+    step2.position.y = 0.72;
+    addInkOutline(step2, 1.04);
+    body.add(step2);
+
+    const col = isHuabiao
+      ? new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.42, 0.48, 2.95, 10)), shaftMat)
+      : new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.92, 2.95, 0.84)), shaftMat);
+    col.position.y = 2.34;
+    if (!isHuabiao) col.rotation.z = spec.x < 0 ? 0.08 : -0.08;
+    col.castShadow = true;
+    addInkOutline(col, 1.04, 1.015, 1.04);
+    body.add(col);
+
+    // Glowing carved rune bands
+    for (const ry of [1.65, 2.35, 3.0]) {
+      const band = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.0, 0.11, 0.92)), isHuabiao ? goldTrimMat : glowMat);
+      band.position.y = ry;
+      chipStage3.add(band);
+    }
+
+    if (isHuabiao) {
+      // Iconic horizontal cloud-wing boards (承露盤 + 雲板)
+      const wing = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.15, 0.34, 0.16)), shaftMat);
+      wing.position.y = 3.38;
+      addInkOutline(wing, 1.04);
+      chipStage1.add(wing);
+
+      const plate = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.68, 0.52, 0.24, 10)), goldTrimMat);
+      plate.position.y = 3.92;
+      addInkOutline(plate, 1.04);
+      chipStage2.add(plate);
+
+      const lion = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.34, 0)), shaftMat);
+      lion.scale.set(0.9, 1.25, 1.0);
+      lion.position.y = 4.28;
+      addInkOutline(lion, 1.05);
+      chipStage1.add(lion);
+    } else {
+      // Horned desert totem crown
+      const crown = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.12, 0.62, 0.98)), stoneMat);
+      crown.position.y = 3.95;
+      addInkOutline(crown, 1.04);
+      chipStage2.add(crown);
+      for (const sx of [-0.46, 0.46]) {
+        const horn = new THREE.Mesh(regGeo(new THREE.ConeGeometry(0.16, 0.56, 5)), hoopMat);
+        horn.position.set(sx, 4.35, 0);
+        horn.rotation.z = sx < 0 ? 0.35 : -0.35;
+        chipStage1.add(horn);
+      }
+    }
+
+    addCrackWeb(crackStage1, 0, 2.1, 0.52, 0.68);
+    addCrackWeb(crackStage2, 0.1, 2.95, 0.52, 0.78);
+    addCrackWeb(crackStage3, -0.05, 1.55, 0.54, 0.96, true);
+
+    for (let i = 0; i < 6; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.56, 0.24, 0.5)), i % 2 ? shaftMat : stoneMat);
+      blk.position.set(-0.9 + i * 0.36, 0.14, (i % 2 ? 0.24 : -0.24));
+      blk.rotation.y = i * 0.7;
+      rubbleGroup.add(blk);
+    }
+  } else if (spec.kind === 'bronze_cauldron') {
+    // Imperial three-legged thunder-pattern Ding cauldron (青銅雷紋鼎)
+    const isApex = stage.themeId === 'nine_heavens_apex';
+    const bronzeMat = regStd({
+      color: isApex ? 0x5c3626 : 0x6c6548,
+      roughness: 0.38,
+      metalness: 0.74,
+    });
+    const altar = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(1.18, 1.32, 0.28, 8)), stoneMat);
+    altar.position.y = 0.14;
+    addInkOutline(altar, 1.03);
+    body.add(altar);
+
+    // 3 sturdy tripod legs
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3 + Math.PI / 6;
+      const leg = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.2, 0.15, 0.95, 8)), bronzeMat);
+      leg.position.set(Math.cos(a) * 0.68, 0.72, Math.sin(a) * 0.68);
+      leg.castShadow = true;
+      addInkOutline(leg, 1.05);
+      body.add(leg);
+    }
+
+    // Cast bronze bowl (LatheGeometry)
+    const bowlPts = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.76, 0.08),
+      new THREE.Vector2(1.06, 0.45),
+      new THREE.Vector2(1.02, 1.02),
+      new THREE.Vector2(1.18, 1.16),
+      new THREE.Vector2(0.95, 1.18),
+      new THREE.Vector2(0.84, 0.92),
+      new THREE.Vector2(0.0, 0.92),
+    ];
+    const bowl = new THREE.Mesh(regGeo(new THREE.LatheGeometry(bowlPts, 14)), bronzeMat);
+    bowl.position.y = 0.96;
+    bowl.castShadow = true;
+    addInkOutline(bowl, 1.035);
+    body.add(bowl);
+
+    // Raised gold thunder-pattern rim rings
+    for (const ry of [1.45, 1.98]) {
+      const ring = new THREE.Mesh(regGeo(new THREE.TorusGeometry(1.06, 0.06, 6, 16)), goldTrimMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = ry;
+      (ry > 1.7 ? chipStage2 : chipStage3).add(ring);
+    }
+
+    // Twin upright ear handles
+    for (const sx of [-0.98, 0.98]) {
+      const ear = new THREE.Mesh(regGeo(new THREE.TorusGeometry(0.26, 0.08, 6, 10)), goldTrimMat);
+      ear.position.set(sx, 2.28, 0);
+      addInkOutline(ear, 1.06);
+      chipStage1.add(ear);
+    }
+
+    // Glowing incense fire crystal inside top
+    const fire = new THREE.Mesh(regGeo(new THREE.OctahedronGeometry(0.42, 0)), glowMat);
+    fire.scale.set(1.1, 1.35, 1.1);
+    fire.position.y = 2.28;
+    chipStage2.add(fire);
+
+    addCrackWeb(crackStage1, -0.2, 1.48, 1.06, 0.65);
+    addCrackWeb(crackStage2, 0.35, 1.62, 1.06, 0.78);
+    addCrackWeb(crackStage3, 0, 1.42, 1.08, 0.98, true);
+
+    for (let i = 0; i < 5; i++) {
+      const sh = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.54, 0.16, 0.42)), i % 2 ? bronzeMat : goldTrimMat);
+      sh.position.set(-0.78 + i * 0.4, 0.12, (i % 2 ? 0.28 : -0.22));
+      sh.rotation.y = i * 0.9;
+      rubbleGroup.add(sh);
+    }
+  } else if (spec.kind === 'jade_balustrade') {
+    // Carved white-jade palace stone railing (白玉石欄)
+    const jadeMat = regStd({
+      color: 0xe9e1cf,
+      map: textures.wall,
+      roughness: 0.62,
+      metalness: 0.12,
+    });
+    const curb = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.84, 0.36, 0.78)), stoneMat);
+    curb.position.y = 0.18;
+    curb.castShadow = true;
+    addInkOutline(curb, 1.03);
+    body.add(curb);
+
+    // 2 carved panel slabs
+    for (const px of [-0.9, 0.9]) {
+      const panel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.48, 0.92, 0.32)), jadeMat);
+      panel.position.set(px, 0.82, 0);
+      panel.castShadow = true;
+      addInkOutline(panel, 1.03);
+      body.add(panel);
+
+      const trim = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.18, 0.56, 0.38)), goldTrimMat);
+      trim.position.set(px, 0.82, 0);
+      chipStage2.add(trim);
+    }
+
+    const handrail = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.72, 0.22, 0.52)), jadeMat);
+    handrail.position.y = 1.36;
+    addInkOutline(handrail, 1.03);
+    chipStage3.add(handrail);
+
+    // 3 lotus-capped stone posts
+    for (const px of [-1.72, 0, 1.72]) {
+      const post = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.4, 1.48, 0.48)), jadeMat);
+      post.position.set(px, 0.88, 0);
+      addInkOutline(post, 1.04);
+      body.add(post);
+
+      const lotus = new THREE.Mesh(regGeo(new THREE.OctahedronGeometry(0.22, 0)), goldTrimMat);
+      lotus.position.set(px, 1.74, 0);
+      chipStage1.add(lotus);
+    }
+
+    addCrackWeb(crackStage1, -0.85, 0.82, 0.24, 0.62);
+    addCrackWeb(crackStage2, 0.85, 0.82, 0.24, 0.78);
+    addCrackWeb(crackStage3, 0, 0.85, 0.3, 0.95, true);
+
+    for (let i = 0; i < 6; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.62, 0.18, 0.38)), jadeMat);
+      blk.position.set(-1.3 + i * 0.52, 0.1, (i % 2 ? 0.2 : -0.18));
+      blk.rotation.y = i * 0.6;
+      rubbleGroup.add(blk);
+    }
+  } else if (spec.kind === 'stone_arch') {
+    // Miniature carved memorial archway with real recessed central doorway (殘破牌坊 / 幽冥鬼門坊)
+    for (const sx of [-1.42, 1.42]) {
+      const foot = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.92, 0.54, 0.92)), stoneMat);
+      foot.position.set(sx, 0.27, 0);
+      addInkOutline(foot, 1.04);
+      body.add(foot);
+
+      const col = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.56, 2.75, 0.56)), quoinMat);
+      col.position.set(sx, 1.85, 0);
+      col.castShadow = true;
+      addInkOutline(col, 1.04, 1.015, 1.04);
+      body.add(col);
+    }
+    // Lower crossbeam & plaque
+    const beam = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.15, 0.42, 0.72)), stoneMat);
+    beam.position.y = 2.98;
+    beam.castShadow = true;
+    addInkOutline(beam, 1.03);
+    body.add(beam);
+
+    const plaque = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(1.15, 0.52, 0.18)),
+      regStd({ map: galleryTex.signSide, roughness: 0.75 }),
+    );
+    plaque.position.set(0, 3.05, 0.4);
+    chipStage1.add(plaque);
+
+    // Upturned mini tiled arch eave
+    const eave = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.45, 0.34, 1.32)), roofMat);
+    eave.position.y = 3.48;
+    addInkOutline(eave, 1.03);
+    chipStage2.add(eave);
+
+    const ridge = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.62, 0.22, 0.36)), ridgeMat);
+    ridge.position.y = 3.78;
+    chipStage1.add(ridge);
+
+    // Swaying lantern hung from inner arch beam
+    const lantPivot = new THREE.Group();
+    lantPivot.position.set(0.75, 2.78, 0.1);
+    const lant = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.22, 8, 6)), glowMat);
+    lant.position.y = -0.38;
+    lantPivot.add(lant);
+    chipStage3.add(lantPivot);
+    swayParts.push({ obj: lantPivot, phase: spec.id * 1.1, amp: 0.14 });
+
+    addCrackWeb(crackStage1, -1.42, 1.65, 0.36, 0.6);
+    addCrackWeb(crackStage2, 1.42, 1.85, 0.36, 0.72);
+    addCrackWeb(crackStage3, 0, 2.98, 0.42, 0.9, true);
+
+    for (let i = 0; i < 6; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.7, 0.26, 0.48)), i % 2 ? stoneMat : roofMat);
+      blk.position.set(-1.4 + i * 0.56, 0.14, (i % 2 ? 0.26 : -0.22));
+      blk.rotation.y = i * 0.75;
+      rubbleGroup.add(blk);
+    }
+  } else if (spec.kind === 'ruin_wall') {
+    // Jagged ruined stone wall with a real open broken window (殘垣斷壁)
+    const sill = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.92, 0.88, 0.68)), stoneMat);
+    sill.position.y = 0.44;
+    sill.castShadow = true;
+    addInkOutline(sill, 1.03);
+    body.add(sill);
+
+    const leftWall = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.22, 1.72, 0.66)), plasterMat);
+    leftWall.position.set(-1.35, 1.72, 0);
+    leftWall.castShadow = true;
+    addInkOutline(leftWall, 1.03);
+    body.add(leftWall);
+
+    const rightWall = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.22, 1.48, 0.66)), plasterMat);
+    rightWall.position.set(1.35, 1.6, 0);
+    rightWall.castShadow = true;
+    addInkOutline(rightWall, 1.03);
+    body.add(rightWall);
+
+    const lintel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(2.15, 0.28, 0.72)), timberMat);
+    lintel.position.set(-0.08, 2.38, 0);
+    lintel.rotation.z = 0.04;
+    addInkOutline(lintel, 1.03);
+    chipStage2.add(lintel);
+
+    // Jagged top broken masonry blocks
+    for (const [bx, by] of [[-1.5, 2.68], [-0.95, 2.62], [1.25, 2.48]]) {
+      const bk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.55, 0.34, 0.64)), quoinMat);
+      bk.position.set(bx, by, 0);
+      addInkOutline(bk, 1.04);
+      chipStage1.add(bk);
+    }
+
+    const vine = new THREE.Mesh(regGeo(new THREE.DodecahedronGeometry(0.45, 0)), foliageMat);
+    vine.scale.set(1.2, 0.55, 0.6);
+    vine.position.set(1.45, 2.32, 0.25);
+    chipStage3.add(vine);
+
+    addCrackWeb(crackStage1, -1.35, 1.45, 0.38, 0.68);
+    addCrackWeb(crackStage2, 0.0, 0.48, 0.38, 0.78);
+    addCrackWeb(crackStage3, 1.25, 1.35, 0.38, 0.94, true);
+
+    for (let i = 0; i < 6; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.64, 0.24, 0.46)), i % 2 ? stoneMat : plasterMat);
+      blk.position.set(-1.4 + i * 0.55, 0.14, (i % 2 ? 0.24 : -0.24));
+      blk.rotation.y = i * 0.68;
+      rubbleGroup.add(blk);
+    }
+  } else if (spec.kind === 'kiosk_pavilion') {
+    // Compact single-tier elevated Chinese flanking pavilion with real open viewing bay, hanging calligraphy signboard & flying-eave roof!
+    const deck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.85, 0.72, 2.15)), stoneMat);
+    deck.position.y = 0.36;
+    deck.castShadow = true;
+    addInkOutline(deck, 1.03);
+    body.add(deck);
+
+    // Dark recessed interior shadow backing behind pillars so peeking demons pop sharply!
+    const backVoid = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.15, 2.05, 0.18)), darkVoidMat);
+    backVoid.position.set(0, 1.72, -0.78);
+    body.add(backVoid);
+
+    // Side plaster half-walls + low balustrade railing
+    const lowRail = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.52, 0.42, 0.2)), timberMat);
+    lowRail.position.set(0, 0.92, 0.88);
+    addInkOutline(lowRail, 1.03);
+    chipStage3.add(lowRail);
+
+    for (const sx of [-1.58, 1.58]) {
+      const pF = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.16, 0.18, 2.18, 8)), pillarMat);
+      pF.position.set(sx, 1.78, 0.85);
+      pF.castShadow = true;
+      addInkOutline(pF, 1.05, 1.015, 1.05);
+      body.add(pF);
+
+      const pB = new THREE.Mesh(regGeo(new THREE.CylinderGeometry(0.16, 0.18, 2.18, 8)), pillarMat);
+      pB.position.set(sx, 1.78, -0.75);
+      body.add(pB);
+
+      const sidePanel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.18, 1.6, 1.48)), plasterMat);
+      sidePanel.position.set(sx, 1.55, 0.05);
+      chipStage2.add(sidePanel);
+    }
+
+    const topBeam = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.0, 0.32, 2.2)), timberMat);
+    topBeam.position.y = 2.86;
+    addInkOutline(topBeam, 1.03);
+    body.add(topBeam);
+
+    // Sweeping pyramidal Chinese flying-eave roof
+    const roof = new THREE.Mesh(regGeo(new THREE.ConeGeometry(3.22, 1.18, 4)), roofMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(1.06, 1.0, 0.76);
+    roof.position.y = 3.55;
+    roof.castShadow = true;
+    addInkOutline(roof, 1.03);
+    body.add(roof);
+
+    const finial = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.24, 8, 6)), goldTrimMat);
+    finial.position.y = 4.18;
+    chipStage1.add(finial);
+
+    // Hanging swaying calligraphy signboard jutting toward center courtyard!
+    const signSide = spec.x <= 0 ? 1 : -1;
+    const arm = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.95, 0.08, 0.08)), hoopMat);
+    arm.position.set(signSide * 2.12, 2.68, 0.55);
+    chipStage1.add(arm);
+
+    const signPivot = new THREE.Group();
+    signPivot.position.set(signSide * 2.38, 2.64, 0.55);
+    const signBoard = new THREE.Mesh(
+      regGeo(new THREE.BoxGeometry(0.68, 1.12, 0.1)),
+      regStd({ map: galleryTex.signMain, roughness: 0.72 }),
+    );
+    signBoard.position.y = -0.58;
+    addInkOutline(signBoard, 1.04);
+    signPivot.add(signBoard);
+    chipStage1.add(signPivot);
+    swayParts.push({ obj: signPivot, phase: spec.id * 1.4, amp: 0.12 });
+
+    // Glowing lantern under the opposite corner eave
+    const orb = new THREE.Mesh(regGeo(new THREE.SphereGeometry(0.18, 8, 6)), glowMat);
+    orb.position.set(-signSide * 1.38, 2.52, 0.85);
+    chipStage2.add(orb);
+
+    addCrackWeb(crackStage1, -0.95, 0.38, 1.12, 0.65);
+    addCrackWeb(crackStage2, 0.85, 2.86, 1.15, 0.75);
+    addCrackWeb(crackStage3, 0, 0.42, 1.14, 0.98, true);
+
+    for (let i = 0; i < 6; i++) {
+      const blk = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.76, 0.28, 0.65)), i % 2 ? roofMat : stoneMat);
+      blk.position.set(-1.45 + i * 0.58, 0.16, (i % 2 ? 0.32 : -0.28));
+      blk.rotation.set(0.1, i * 0.7, 0.08);
+      rubbleGroup.add(blk);
+    }
   } else {
-    // 'alley_cover' — Far-right street wooden crates + ink foliage bush cluster!
+    // 'alley_cover' — Street wooden crates + ink foliage bush cluster!
     const crate1 = new THREE.Mesh(
       regGeo(new THREE.BoxGeometry(1.45, 1.35, 1.15)),
       barrelMat,
@@ -2034,16 +2764,18 @@ export function disposeCoverBundle(bundle: CoverMeshBundle): void {
 }
 
 /**
- * Builds the expansive low-angle ancient Chinese ink-wash street & courtyard backdrop
- * behind the destructible tavern/shrine/palace gallery (no boxed-in void!).
+ * Builds the transparent grounding & atmospheric overlay for「秘境伏魔」mode so the
+ * per-stage hand-painted ink-wash `.jfif` backdrop shines 100% crisp behind the 3D
+ * hero, enemies, sword-qi, and stage-matched destructible covers.
  */
 export function buildBunkerArena(
   scene: THREE.Scene,
   stage: StageConfig,
   textures: BattleTextureSet,
-  galleryTex: BunkerGalleryTextures,
+  _galleryTex: BunkerGalleryTextures,
 ): WorldAnimatedHandles {
   const pal = getRealmPalette(stage);
+  const bgCfg = getBunkerBackdropConfig(stage.id);
   const handles: WorldAnimatedHandles = {
     haloRings: [],
     clouds: [],
@@ -2051,202 +2783,82 @@ export function buildBunkerArena(
     groundArray: null,
   };
 
-  // 1. Sky dome (parchment / realm horizon texture)
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(165, 24, 16),
-    new THREE.MeshBasicMaterial({
-      map: textures.sky,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
+  // 1. Transparent ShadowMaterial ground plane so hero, enemies & 3D covers cast soft
+  // grounding shadows directly onto each stage's painted stone steps, water, sand, or clouds!
+  const shadowCatcher = new THREE.Mesh(
+    new THREE.PlaneGeometry(120, 90),
+    new THREE.ShadowMaterial({
+      color: 0x16110c,
+      opacity: bgCfg.groundShadowOpacity,
     }),
   );
-  scene.add(sky);
+  shadowCatcher.rotation.x = -Math.PI / 2;
+  shadowCatcher.position.set(0, 0, -14);
+  shadowCatcher.receiveShadow = true;
+  scene.add(shadowCatcher);
 
-  // 2. Vast sunlit sandy-flagstone courtyard & receding street ground plane (extends far to horizon)
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(180, 140),
-    new THREE.MeshStandardMaterial({
-      map: galleryTex.courtyardRoad,
-      roughness: 0.92,
-      metalness: 0.03,
-    }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, 0, -28);
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  // Subtle embedded Bagua ink ring in center foreground courtyard
-  const arrayMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(11.5, 11.5),
-    new THREE.MeshBasicMaterial({
-      map: textures.arrayGlyph,
-      transparent: true,
-      opacity: stage.isDarkSky ? 0.22 : 0.14,
-      depthWrite: false,
-    }),
-  );
-  arrayMesh.rotation.x = -Math.PI / 2;
-  arrayMesh.position.set(0, 0.02, 2.2);
-  scene.add(arrayMesh);
-  handles.groundArray = arrayMesh;
-
-  // Crisp subtle golden strafing track line along hero rail (z = 8.25)
+  // 2. Crisp, subtle golden strafing track line along hero rail (z = 8.25)
   const lineGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(22.5, 0.12),
+    new THREE.PlaneGeometry(21.5, 0.1),
     new THREE.MeshBasicMaterial({
       color: 0xe8bc52,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.46,
       depthWrite: false,
     }),
   );
   lineGlow.rotation.x = -Math.PI / 2;
-  lineGlow.position.set(0, 0.03, 8.25);
+  lineGlow.position.set(0, 0.025, 8.25);
   scene.add(lineGlow);
 
-  // 3. Distant receding right-side village houses & pier/crates down the alley (matches reference depth!)
-  const distWallMat = new THREE.MeshStandardMaterial({
-    map: galleryTex.plaster,
-    color: pal.sideWallTint,
-    roughness: 0.9,
-  });
-  const distRoofMat = new THREE.MeshStandardMaterial({
-    map: galleryTex.roofTile,
-    color: pal.roofTint,
-    roughness: 0.65,
-  });
-  const distWoodMat = new THREE.MeshStandardMaterial({
-    map: galleryTex.timber,
-    roughness: 0.82,
-  });
-  const distOutline = new THREE.MeshBasicMaterial({
-    color: 0x1a1510,
-    side: THREE.BackSide,
-  });
-
-  // Two receding background row-houses further down the alley (non-blocking scenery)
-  const rowHouses: Array<[number, number, number, number, number]> = [
-    [6.1, -17.5, 4.4, 5.4, 3.0],
-    [6.6, -24.5, 4.0, 4.6, 2.8],
-    [-13.8, -11.5, 5.2, 6.4, 3.2], // distant left neighbor behind left margin
-  ];
-  for (const [rx, rz, rw, rh, rd] of rowHouses) {
-    const hg = new THREE.Group();
-    hg.position.set(rx, 0, rz);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), distWallMat);
-    box.position.y = rh * 0.5;
-    const out = new THREE.Mesh(box.geometry, distOutline);
-    out.scale.set(1.02, 1.01, 1.02);
-    box.add(out);
-    hg.add(box);
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(rw * 0.82, 2.2, 4), distRoofMat);
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = rh + 1.05;
-    hg.add(roof);
-    scene.add(hg);
-  }
-
-  // Far-back wooden stockade crates lining the distant horizon harbor/courtyard
-  for (let i = 0; i < 6; i++) {
-    const cr = new THREE.Mesh(
-      new THREE.BoxGeometry(1.9, 1.15 + (i % 3) * 0.45, 1.4),
-      distWoodMat,
-    );
-    cr.position.set(11.5 + i * 2.2, (1.15 + (i % 3) * 0.45) * 0.5, -24 - (i % 2) * 2.5);
-    scene.add(cr);
-  }
-
-  // Distant stone mountain silhouette ridge + floating ink clouds
-  const mtnMat = new THREE.MeshBasicMaterial({
-    color: stage.isDarkSky ? 0x252d32 : 0x8a8376,
-    transparent: true,
-    opacity: stage.isDarkSky ? 0.72 : 0.48,
-  });
-  const mtnSpecs: Array<[number, number, number, number]> = [
-    [-38, -56, 22, 19],
-    [-14, -64, 28, 25],
-    [16, -68, 26, 17],
-    [42, -58, 24, 21],
-  ];
-  for (const [mx, mz, mr, mh] of mtnSpecs) {
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(mr, mh, 6), mtnMat);
-    peak.scale.set(1.35, 1, 0.5);
-    peak.position.set(mx, mh * 0.42, mz);
-    scene.add(peak);
-  }
-
-  // Distant floating golden halo rings in upper sky (subtle 三界御劍行 signature motif)
-  for (let i = 0; i < 2; i++) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(8.5 + i * 3.2, 8.75 + i * 3.2, 48),
-      new THREE.MeshBasicMaterial({
-        color: stage.pagodaAccent,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: stage.isDarkSky ? 0.24 : 0.16,
-        depthWrite: false,
-      }),
-    );
-    ring.position.set(13.5, 14.5, -48 - i * 3);
-    scene.add(ring);
-    handles.haloRings.push(ring);
-  }
-
-  // Drifting ink-wash clouds across the right-hand open sky
-  for (let i = 0; i < 9; i++) {
-    const cw = 9 + (i % 3) * 4.5;
-    const ch = 2.6 + (i % 2) * 1.4;
+  // 3. Delicate drifting ink-mist wisps along the far horizon (never blocks stage landmarks)
+  for (let i = 0; i < 4; i++) {
+    const cw = 9.5 + (i % 2) * 3.5;
+    const ch = 2.0 + (i % 2) * 0.8;
     const cloud = new THREE.Mesh(
       new THREE.PlaneGeometry(cw, ch),
       new THREE.MeshBasicMaterial({
         map: textures.cloud,
         transparent: true,
-        opacity: stage.isDarkSky ? 0.28 : 0.42,
+        opacity: stage.isDarkSky ? 0.12 : 0.16,
         depthWrite: false,
       }),
     );
-    const bx = -22 + i * 9.5;
-    cloud.position.set(bx, 11.5 + (i % 4) * 2.8, -36 - (i % 3) * 8);
+    const bx = -16 + i * 11;
+    cloud.position.set(bx, 10.5 + (i % 2) * 2.2, -32 - i * 3);
     scene.add(cloud);
     handles.clouds.push({
       mesh: cloud,
       baseX: bx,
-      speed: 0.08 + (i % 3) * 0.04,
-      phase: i * 1.25,
+      speed: 0.06 + (i % 2) * 0.03,
+      phase: i * 1.6,
     });
   }
 
-  // Subtle decorative interior courtyard back-shrine revealed when main 2-story house is demolished!
-  const shrine = new THREE.Group();
-  shrine.position.set(-3.0, 0, -14.5);
-  const sBase = new THREE.Mesh(
-    new THREE.BoxGeometry(8.8, 0.7, 2.2),
-    new THREE.MeshStandardMaterial({ color: pal.stoneBase, roughness: 0.9 }),
-  );
-  sBase.position.y = 0.35;
-  shrine.add(sBase);
-  for (const px of [-3.2, 3.2]) {
-    const p = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.34, 4.4, 8),
-      new THREE.MeshStandardMaterial({ color: pal.pillarColor, roughness: 0.6 }),
-    );
-    p.position.set(px, 2.5, 0);
-    shrine.add(p);
-    const orb = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.32, 0),
-      new THREE.MeshBasicMaterial({ color: pal.accentGlow }),
-    );
-    orb.position.set(px, 5.1, 0);
-    shrine.add(orb);
-    handles.wisps.push({ mesh: orb, baseY: 5.1, phase: px });
+  // 4. Stage-specific subtle ambient spirit wisps (ghost ferry green fire / jade pond golden motes / apex sparks)
+  if (stage.id === 4 || stage.id === 8 || stage.id === 9) {
+    const wispColor = pal.accentGlow;
+    const positions: Array<[number, number, number]> = [
+      [-10.2, 2.8, -3.5],
+      [10.4, 3.4, -4.2],
+      [-6.8, 5.2, -8.5],
+      [7.1, 4.9, -8.8],
+    ];
+    for (let i = 0; i < positions.length; i++) {
+      const [wx, wy, wz] = positions[i];
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.16, 0),
+        new THREE.MeshBasicMaterial({
+          color: wispColor,
+          transparent: true,
+          opacity: 0.72,
+        }),
+      );
+      orb.position.set(wx, wy, wz);
+      scene.add(orb);
+      handles.wisps.push({ mesh: orb, baseY: wy, phase: i * 1.7 });
+    }
   }
-  const sBeam = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.48, 0.9), distRoofMat);
-  sBeam.position.y = 4.65;
-  shrine.add(sBeam);
-  scene.add(shrine);
 
   return handles;
 }

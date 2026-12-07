@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
 import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
+  computeBackdropCropScale,
+  getBunkerBackdropConfig,
+  getBunkerBackdropUrl,
+} from '../data/bunkerBackdrops';
+import {
   BUNKER_COVER_COUNT,
   BUNKER_COVER_DEFAULT_HITS,
   BUNKER_TOTAL_ENEMIES,
@@ -456,7 +461,14 @@ export const BattleView: React.FC<BattleViewProps> = ({
   }, [stage, battleKey, isBunker]);
 
   const isPlaying = gameState === 'BATTLE_SCREEN';
-  const darkSky = stage.isDarkSky;
+  const bunkerBgCfg = isBunker ? getBunkerBackdropConfig(stage.id) : null;
+  const bunkerBgUrl = isBunker ? getBunkerBackdropUrl(stage.id) : '';
+  const bunkerBgScale = bunkerBgCfg
+    ? computeBackdropCropScale(bunkerBgCfg.crop)
+    : 1;
+  const darkSky = isBunker
+    ? Boolean(bunkerBgCfg?.isDarkTopHud)
+    : stage.isDarkSky;
   const textShadowClass = darkSky ? 'hud-text-dark-shadow' : 'hud-text-light-shadow';
   const primaryHudColor = darkSky ? 'text-[#f6ead0]' : 'text-[#1E1B18]';
   const bossPct = Math.max(
@@ -505,13 +517,40 @@ export const BattleView: React.FC<BattleViewProps> = ({
         isPlaying ? 'cursor-none' : 'cursor-default'
       }`}
     >
+      {/* Per-stage full-bleed hand-painted ink-wash backdrop (秘境伏魔 mode only) */}
+      {isBunker && bunkerBgCfg && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#1e1812]"
+        >
+          <img
+            src={bunkerBgUrl}
+            alt=""
+            draggable={false}
+            className="w-full h-full object-cover select-none"
+            style={{
+              objectPosition: bunkerBgCfg.objectPosition,
+              transform: `scale(${bunkerBgScale})`,
+              transformOrigin: '50% 50%',
+            }}
+          />
+          {/* Subtle antique scroll edge framing without backdrop-filter */}
+          <div
+            className="absolute inset-0"
+            style={{
+              boxShadow: 'inset 0 0 92px rgba(20, 14, 9, 0.34)',
+            }}
+          />
+        </div>
+      )}
+
       {/* Dedicated empty Three.js WebGL mount container */}
       <div
         ref={mountRef}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="w-full h-full"
+        className="relative z-10 w-full h-full"
       />
 
       {/* 2D HUD Canvas for Floating Damage Numbers + Precision 10px Micro Bagua Crosshair */}

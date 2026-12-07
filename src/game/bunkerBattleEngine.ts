@@ -537,12 +537,13 @@ export class BunkerBattleEngine {
       boss: new THREE.MeshBasicMaterial({ color: 0xff442b }),
     };
 
-    // 1. WebGLRenderer
+    // 1. WebGLRenderer (alpha: true so the crisp per-stage hand-painted ink-wash backdrop shines behind!)
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
-      alpha: false,
+      alpha: true,
     });
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.domElement.id = 'battle-canvas';
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -558,10 +559,10 @@ export class BunkerBattleEngine {
     this.renderer.setSize(this.width, this.height, false);
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, gentle atmospheric fog & mandatory RoomEnvironment reflection
+    // 2. Transparent Scene (no opaque background/fog wash over the stage painting) & RoomEnvironment
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(stage.fogColor);
-    this.scene.fog = new THREE.FogExp2(stage.fogColor, stage.fogDensity * 0.56);
+    this.scene.background = null;
+    this.scene.fog = null;
 
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1256,9 +1257,23 @@ export class BunkerBattleEngine {
     this.nextWaveTimer =
       this.spawnedCount + batch < this.normalTotal ? BUNKER_WAVE_INTERVAL : 0;
 
-    // On opening wave, immediately showcase the signature gallery spots
-    // (1F window, 1F doorway, 2F balcony/window, foreground barrel, right alley!)
-    const openingPreferred = [3, 4, 5, 0, 8];
+    // On opening wave, spread the first 5 demons across elevated structures + left/right covers
+    const openingPreferred: number[] = [];
+    if (isOpeningWave) {
+      const buildingIds = this.covers
+        .filter((c) => c.spec.category === 'building')
+        .map((c) => c.id);
+      const tallIds = this.covers
+        .filter((c) => c.spec.category === 'prop' && c.spec.height >= 2.8)
+        .map((c) => c.id);
+      const lowIds = this.covers
+        .filter((c) => c.spec.category === 'prop' && c.spec.height < 2.8)
+        .map((c) => c.id);
+      for (const id of [...buildingIds.slice(0, 2), ...tallIds.slice(0, 2), ...lowIds]) {
+        if (!openingPreferred.includes(id)) openingPreferred.push(id);
+        if (openingPreferred.length >= batch) break;
+      }
+    }
     for (let i = 0; i < batch; i++) {
       const prefCoverId = isOpeningWave ? openingPreferred[i] : undefined;
       this.spawnNormalEnemy(this.spawnedCount, prefCoverId, isOpeningWave);

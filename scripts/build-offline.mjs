@@ -15,6 +15,17 @@ const scrollImagePath = path.resolve(
   rootDir,
   'public/assets/aistudio/33___73ced14d.jpg',
 );
+const bunkerBackdropFiles = {
+  1: 'public/assets/aistudio/_____361ed98a.jfif', // 青雲山腳
+  2: 'public/assets/aistudio/_____fd556eb2.jfif', // 迷霧竹林
+  3: 'public/assets/aistudio/_____3b451b2e.jfif', // 古剎荒村
+  4: 'public/assets/aistudio/_____e470cf95.jfif', // 幽冥渡口
+  5: 'public/assets/aistudio/_____878c40f9.jfif', // 萬妖荒原
+  6: 'public/assets/aistudio/_____e64f3f15.jfif', // 蓬萊仙島
+  7: 'public/assets/aistudio/_____4a91a9f2.jfif', // 南天門前
+  8: 'public/assets/aistudio/_____729c6bf2.jfif', // 瑤池幻境
+  9: 'public/assets/aistudio/_____a98c6608.jfif', // 九重天巔
+};
 const tempOutDir = path.resolve(rootDir, '.tmp-offline-build');
 const distOfflineDir = path.resolve(rootDir, 'dist-offline');
 const distOfflineFile = path.resolve(
@@ -56,6 +67,21 @@ async function run() {
     `[offline-build] 已讀取古卷原圖 (${(imageBuffer.byteLength / 1024).toFixed(1)} KB -> Base64 ${(embeddedMapDataUrl.length / 1024).toFixed(1)} KB)`,
   );
 
+  const embeddedBunkerBackdrops = {};
+  let totalBgBytes = 0;
+  for (const [stageId, relPath] of Object.entries(bunkerBackdropFiles)) {
+    const absPath = path.resolve(rootDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`找不到第 ${stageId} 關背景圖素材：${absPath}`);
+    }
+    const buf = fs.readFileSync(absPath);
+    totalBgBytes += buf.byteLength;
+    embeddedBunkerBackdrops[stageId] = `data:image/jpeg;base64,${buf.toString('base64')}`;
+  }
+  console.log(
+    `[offline-build] 已讀取 9 關秘境背景圖 (${(totalBgBytes / 1024 / 1024).toFixed(2)} MB)`,
+  );
+
   fs.rmSync(tempOutDir, { recursive: true, force: true });
 
   try {
@@ -75,6 +101,7 @@ async function run() {
       define: {
         __OFFLINE_SINGLEFILE__: 'true',
         __EMBEDDED_MAP_DATA_URL__: JSON.stringify(embeddedMapDataUrl),
+        __EMBEDDED_BUNKER_BACKDROPS__: JSON.stringify(embeddedBunkerBackdrops),
         'process.env.NODE_ENV': '"production"',
       },
       build: {
@@ -86,7 +113,7 @@ async function run() {
         sourcemap: false,
         target: 'es2020',
         minify: true,
-        chunkSizeWarningLimit: 5000,
+        chunkSizeWarningLimit: 30000,
         rollupOptions: {
           input: path.resolve(rootDir, 'src/main.tsx'),
           output: {
