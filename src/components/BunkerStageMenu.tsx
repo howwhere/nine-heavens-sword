@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Backpack,
+  Download,
   KeyRound,
   Lock,
   Minus,
@@ -12,7 +13,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CHINESE_NUMERALS, STAGES } from '../data/stages';
+import {
+  CHINESE_NUMERALS,
+  OFFLINE_DOWNLOAD_FILENAME,
+  OFFLINE_DOWNLOAD_PATH,
+  STAGES,
+} from '../data/stages';
+import { useOfflineDownload } from '../game/offlineDownload';
 import {
   computeBackdropCropScale,
   getBunkerBackdropConfig,
@@ -75,6 +82,8 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   const [hitsDraft, setHitsDraft] = useState<string>(
     String(saveData.bunkerCoverHits),
   );
+  const { showOfflineDownload, downloadState, handleDownloadOffline } =
+    useOfflineDownload();
 
   useEffect(() => {
     setHitsDraft(String(saveData.bunkerCoverHits));
@@ -164,6 +173,25 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
             <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
             <span className="hidden sm:inline">引魂玉簡</span>
           </button>
+          {showOfflineDownload && (
+            <button
+              type="button"
+              onClick={handleDownloadOffline}
+              disabled={downloadState === 'downloading'}
+              className="px-2.5 py-1.5 text-xs text-[#f4e2bd] bg-[#241b12] border border-[#e8bc52]/55 hover:border-[#ffd966] disabled:opacity-60 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title="下載離線單檔 HTML（Windows 雙擊即玩）"
+              aria-label="下載離線單檔 HTML"
+            >
+              <Download className="w-3.5 h-3.5 text-[#e8bc52] shrink-0" />
+              <span className="hidden sm:inline">
+                {downloadState === 'downloading'
+                  ? '下載中'
+                  : downloadState === 'done'
+                    ? '已下載'
+                    : '離線版'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleMute}
@@ -187,6 +215,19 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
           </button>
         </div>
       </header>
+      {showOfflineDownload && downloadState === 'error' && (
+        <div className="shrink-0 px-4 py-1.5 bg-[#221612] border-b border-[#a83226]/60 text-[11px] text-[#f0c7b8] text-center">
+          預覽環境可能限制直接下載，請試
+          <a
+            href={OFFLINE_DOWNLOAD_PATH}
+            download={OFFLINE_DOWNLOAD_FILENAME}
+            className="mx-1 text-[#f2d07e] underline underline-offset-2"
+          >
+            直接連結
+          </a>
+          或至 GitHub Releases 下載。
+        </div>
+      )}
 
       {/* Main Content Container */}
       <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-5">

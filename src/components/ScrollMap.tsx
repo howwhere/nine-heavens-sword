@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Backpack, Download, KeyRound, Shield, Volume2, VolumeX } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
-  IS_OFFLINE_BUILD,
   OFFLINE_DOWNLOAD_FILENAME,
   OFFLINE_DOWNLOAD_PATH,
   STAGES,
   CHINESE_NUMERALS,
   type StageConfig,
 } from '../data/stages';
+import { useOfflineDownload } from '../game/offlineDownload';
 import {
   getStageBossAttack,
   getStageBossHp,
@@ -82,66 +82,8 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   const [isAscending, setIsAscending] = useState(Boolean(ascendFromStage));
   const [ctaReady, setCtaReady] = useState(!ascendFromStage);
   const [confirmHardReset, setConfirmHardReset] = useState(false);
-  const [downloadState, setDownloadState] = useState<
-    'idle' | 'downloading' | 'done' | 'error'
-  >('idle');
-  const downloadResetTimerRef = useRef<number | null>(null);
-
-  const showOfflineDownload =
-    !IS_OFFLINE_BUILD &&
-    typeof window !== 'undefined' &&
-    window.location.protocol !== 'file:';
-
-  useEffect(() => {
-    return () => {
-      if (downloadResetTimerRef.current !== null) {
-        window.clearTimeout(downloadResetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleDownloadOffline = useCallback(async () => {
-    if (downloadState === 'downloading') return;
-    if (downloadResetTimerRef.current !== null) {
-      window.clearTimeout(downloadResetTimerRef.current);
-      downloadResetTimerRef.current = null;
-    }
-
-    setDownloadState('downloading');
-    try {
-      const res = await fetch(OFFLINE_DOWNLOAD_PATH, { cache: 'no-cache' });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const htmlText = await res.text();
-      if (
-        htmlText.length < 100_000 ||
-        !htmlText.includes('name="offline-standalone"')
-      ) {
-        throw new Error('Invalid standalone bundle');
-      }
-
-      const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = OFFLINE_DOWNLOAD_FILENAME;
-      link.rel = 'noopener';
-      link.className = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
-      setDownloadState('done');
-      downloadResetTimerRef.current = window.setTimeout(() => {
-        setDownloadState('idle');
-        downloadResetTimerRef.current = null;
-      }, 3200);
-    } catch {
-      setDownloadState('error');
-    }
-  }, [downloadState]);
+  const { showOfflineDownload, downloadState, handleDownloadOffline } =
+    useOfflineDownload();
 
   // Mutable animation state inside ref so rAF loop stays allocation-free and smooth
   const animRef = useRef({
@@ -408,38 +350,38 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
       />
 
       {/* LEFT DESKTOP COLOPHON — Quiet calligraphy directly on silk mounting */}
-      <aside className="hidden xl:flex flex-col justify-between fixed left-10 top-10 bottom-10 w-[260px] z-20 pointer-events-none">
-        <div className="pointer-events-auto">
+      <aside className="hidden xl:flex flex-col justify-between gap-4 fixed left-10 top-7 bottom-7 w-[264px] z-20 overflow-y-auto overflow-x-hidden pr-1 scroll-viewport">
+        <div>
           <div className="flex items-start gap-4">
-            <h1 className="font-brush text-[46px] leading-[1.06] text-[#f1e1bf] tracking-[0.14em] writing-vertical select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.7)]">
+            <h1 className="font-brush text-[38px] 2xl:text-[46px] leading-[1.05] text-[#f1e1bf] tracking-[0.14em] writing-vertical select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.7)]">
               三界御劍行
             </h1>
-            <div className="flex flex-col items-center gap-3 pt-2">
-              <div className="w-7 h-16 bg-[#A83226] border border-[#f2d79c]/45 flex items-center justify-center shadow-md">
+            <div className="flex flex-col items-center gap-2.5 pt-1.5">
+              <div className="w-7 h-15 bg-[#A83226] border border-[#f2d79c]/45 flex items-center justify-center shadow-md">
                 <span className="writing-vertical text-[12px] font-bold tracking-[0.18em] text-[#f9ebd0]">
                   斬妖印
                 </span>
               </div>
-              <p className="writing-vertical text-[13px] tracking-[0.26em] text-[#cbb68e]/85 leading-relaxed">
+              <p className="writing-vertical text-[12.5px] tracking-[0.24em] text-[#cbb68e]/85 leading-relaxed">
                 三界九天圖・直上九霄
               </p>
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-[#e8bc52]/20 space-y-2 text-[13px] text-[#d6c29c]/85 leading-relaxed">
+          <div className="mt-4 2xl:mt-6 pt-3 2xl:pt-4 border-t border-[#e8bc52]/20 space-y-1.5 text-[13px] text-[#d6c29c]/85 leading-relaxed">
             <div className="flex items-center justify-between tabular-nums text-[#f2dfb8] font-semibold">
               <span>修為 Lv.{playerLevel}</span>
               <span className="text-[#ffd966]">靈石 {spiritStones}</span>
             </div>
-            <p className="tabular-nums text-[#cbb68e] text-[12.5px]">
+            <p className="tabular-nums text-[#cbb68e] text-[12px]">
               已破關數：{clearedStages.size} / 9 層
             </p>
-            <div className="pt-2 flex flex-col gap-2">
+            <div className="pt-1.5 flex flex-col gap-1.5">
               <button
                 type="button"
                 disabled={isAscending}
                 onClick={onOpenBunkerMenu}
-                className="w-full vermilion-brush-btn px-3.5 py-2.5 text-[12.5px] font-bold tracking-[0.12em] flex items-center justify-between disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                className="w-full vermilion-brush-btn px-3.5 py-2 text-[12.5px] font-bold tracking-[0.12em] flex items-center justify-between disabled:opacity-45 cursor-pointer whitespace-nowrap"
               >
                 <span className="flex items-center gap-1.5">
                   <Shield className="w-4 h-4 text-[#fde2a0] shrink-0" />
@@ -476,13 +418,45 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
                 <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
                 <span>引魂玉簡（跨裝置存檔）</span>
               </button>
+              {showOfflineDownload && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={handleDownloadOffline}
+                    disabled={downloadState === 'downloading'}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] tracking-[0.1em] text-[#f4e2bd] bg-[#1b140d]/90 border border-[#e8bc52]/50 hover:border-[#ffd966] hover:bg-[#e8bc52]/14 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#e8bc52] shrink-0" />
+                    <span>
+                      {downloadState === 'downloading'
+                        ? '下載準備中…'
+                        : downloadState === 'done'
+                          ? '已開始下載單檔版'
+                          : '下載離線版（單檔 HTML）'}
+                    </span>
+                  </button>
+                  {downloadState === 'error' && (
+                    <p className="text-[11px] leading-relaxed text-[#e09d8f]">
+                      預覽環境可能限制直接下載，請改試
+                      <a
+                        href={OFFLINE_DOWNLOAD_PATH}
+                        download={OFFLINE_DOWNLOAD_FILENAME}
+                        className="mx-1 text-[#f2d07e] underline underline-offset-2"
+                      >
+                        直接連結
+                      </a>
+                      ，或至 GitHub Releases 取得。
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Minimal quiet controls legend & utility controls */}
-        <div className="pointer-events-auto space-y-3.5">
-          <div className="pt-4 border-t border-[#e8bc52]/18 space-y-1 text-[12px] text-[#bfa982]/80">
+        <div className="space-y-2.5 shrink-0">
+          <div className="pt-3 border-t border-[#e8bc52]/18 space-y-0.5 text-[11.5px] text-[#bfa982]/80">
             <div className="text-[#e2cfab] font-semibold tracking-wider mb-1">
               御劍操控
             </div>
@@ -492,7 +466,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             <div>Q / 1 回血丹　·　E / 2 暴氣散</div>
           </div>
 
-          <div className="flex items-center gap-3 pt-1">
+          <div className="flex items-center gap-2.5 pt-0.5">
             {hasCustomImage && (
               <div className="flex items-center bg-[#14100d]/85 border border-[#e8bc52]/30 p-0.5 text-[12px]">
                 <button
@@ -529,140 +503,110 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
               <span>{isMuted ? '靜音' : '音效'}</span>
             </button>
           </div>
-
-          {showOfflineDownload && (
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={handleDownloadOffline}
-                disabled={downloadState === 'downloading'}
-                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 text-[12px] tracking-[0.12em] text-[#f1dfb9] bg-[#14100d]/85 border border-[#e8bc52]/40 hover:border-[#e8bc52]/85 hover:bg-[#e8bc52]/12 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-[#e8bc52] shrink-0" />
-                <span>
-                  {downloadState === 'downloading'
-                    ? '下載準備中…'
-                    : downloadState === 'done'
-                      ? '已開始下載單檔版'
-                      : '下載離線版（Windows 雙擊即玩）'}
-                </span>
-              </button>
-              {downloadState === 'error' && (
-                <p className="text-[11px] leading-relaxed text-[#e09d8f]">
-                  預覽環境可能限制直接下載，請改試
-                  <a
-                    href={OFFLINE_DOWNLOAD_PATH}
-                    download={OFFLINE_DOWNLOAD_FILENAME}
-                    className="mx-1 text-[#f2d07e] underline underline-offset-2"
-                  >
-                    直接連結
-                  </a>
-                  ，或至 GitHub Releases 取得。
-                </p>
-              )}
-            </div>
-          )}
         </div>
       </aside>
 
       {/* MOBILE / COMPACT TOP BAR (hidden on xl where left colophon shows) */}
-      <header className="xl:hidden fixed top-0 left-0 right-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-[#191410]/94 border-b border-[#e8bc52]/25">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-brush text-xl sm:text-2xl tracking-[0.1em] text-[#f4e5c3] whitespace-nowrap">
-            三界御劍行
-          </span>
-          <span className="text-[11px] text-[#f4c856] tabular-nums whitespace-nowrap">
-            Lv.{playerLevel} · {spiritStones}石
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={isAscending}
-            onClick={onOpenBunkerMenu}
-            className="flex items-center gap-1 px-2 sm:px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#A83226] border border-[#f2d79c]/70 hover:bg-[#be3b2e] disabled:opacity-45 whitespace-nowrap cursor-pointer"
-            title="秘境伏魔｜掩體破陣"
-          >
-            <Shield className="w-3.5 h-3.5 text-[#fde2a0]" />
-            <span className="hidden sm:inline">秘境伏魔｜掩體破陣</span>
-            <span className="sm:hidden">秘境伏魔</span>
-          </button>
-          <button
-            type="button"
-            disabled={isAscending}
-            onClick={onOpenHub}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#2a2016] border border-[#e8bc52]/70 hover:border-[#ffd966] disabled:opacity-45 whitespace-nowrap cursor-pointer"
-          >
-            <Backpack className="w-3.5 h-3.5 text-[#e8bc52]" />
-            <span>洞府</span>
-            {statPoints > 0 && (
-              <span className="px-1 text-[10px] leading-tight bg-[#A83226] text-[#fbf0d8] tabular-nums">
-                +{statPoints}
-              </span>
+      <div className="xl:hidden fixed top-0 left-0 right-0 z-30">
+        <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 sm:px-4 py-2 bg-[#191410]/94 border-b border-[#e8bc52]/25">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-brush text-xl sm:text-2xl tracking-[0.1em] text-[#f4e5c3] whitespace-nowrap">
+              三界御劍行
+            </span>
+            <span className="text-[11px] text-[#f4c856] tabular-nums whitespace-nowrap">
+              Lv.{playerLevel} · {spiritStones}石
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isAscending}
+              onClick={onOpenBunkerMenu}
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#A83226] border border-[#f2d79c]/70 hover:bg-[#be3b2e] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+              title="秘境伏魔｜掩體破陣"
+            >
+              <Shield className="w-3.5 h-3.5 text-[#fde2a0]" />
+              <span className="hidden lg:inline">秘境伏魔｜掩體破陣</span>
+              <span className="lg:hidden">秘境伏魔</span>
+            </button>
+            <button
+              type="button"
+              disabled={isAscending}
+              onClick={onOpenHub}
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1 text-xs font-bold text-[#fbf0d8] bg-[#2a2016] border border-[#e8bc52]/70 hover:border-[#ffd966] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            >
+              <Backpack className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span>洞府</span>
+              {statPoints > 0 && (
+                <span className="px-1 text-[10px] leading-tight bg-[#A83226] text-[#fbf0d8] tabular-nums">
+                  +{statPoints}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={isAscending}
+              onClick={onOpenTransfer}
+              className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
+              title="引魂玉簡（跨裝置存檔）"
+              aria-label="引魂玉簡（跨裝置存檔）"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
+            </button>
+            {hasCustomImage && (
+              <button
+                type="button"
+                onClick={() =>
+                  setArtMode((m) => (m === 'antique' ? 'procedural' : 'antique'))
+                }
+                className="hidden md:inline-block px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 whitespace-nowrap cursor-pointer"
+              >
+                {artMode === 'antique' ? '手繪卷' : '古卷圖'}
+              </button>
             )}
-          </button>
-          <button
-            type="button"
-            disabled={isAscending}
-            onClick={onOpenTransfer}
-            className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
-            title="引魂玉簡（跨裝置存檔）"
-            aria-label="引魂玉簡（跨裝置存檔）"
-          >
-            <KeyRound className="w-3.5 h-3.5 text-[#e8bc52]" />
-          </button>
-          {hasCustomImage && (
+            {showOfflineDownload && (
+              <button
+                type="button"
+                onClick={handleDownloadOffline}
+                disabled={downloadState === 'downloading'}
+                className="flex items-center gap-1 px-2 py-1 text-xs text-[#f4e2bd] bg-[#241b12] border border-[#e8bc52]/55 hover:border-[#ffd966] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                title="下載離線單檔 HTML（Windows 雙擊即玩）"
+                aria-label="下載離線單檔 HTML"
+              >
+                <Download className="w-3.5 h-3.5 text-[#e8bc52] shrink-0" />
+                <span className="hidden sm:inline">
+                  {downloadState === 'downloading'
+                    ? '下載中'
+                    : downloadState === 'done'
+                      ? '已下載'
+                      : '離線版'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() =>
-                setArtMode((m) => (m === 'antique' ? 'procedural' : 'antique'))
-              }
-              className="hidden sm:inline-block px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 whitespace-nowrap cursor-pointer"
+              onClick={onToggleMute}
+              className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
+              aria-label={isMuted ? '開啟音效' : '靜音'}
             >
-              {artMode === 'antique' ? '手繪卷' : '古卷圖'}
+              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
-          )}
-          {showOfflineDownload && (
-            <button
-              type="button"
-              onClick={handleDownloadOffline}
-              disabled={downloadState === 'downloading'}
-              className="hidden sm:flex items-center gap-1 px-2 py-1 text-xs text-[#f1dfb9] border border-[#e8bc52]/40 hover:border-[#e8bc52]/80 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-              title="下載 Windows 離線單檔 HTML"
+          </div>
+        </header>
+        {showOfflineDownload && downloadState === 'error' && (
+          <div className="px-4 py-1.5 bg-[#221612]/95 border-b border-[#a83226]/60 text-[11px] text-[#f0c7b8] text-center">
+            預覽環境可能限制下載，請試
+            <a
+              href={OFFLINE_DOWNLOAD_PATH}
+              download={OFFLINE_DOWNLOAD_FILENAME}
+              className="mx-1 text-[#f2d07e] underline underline-offset-2"
             >
-              <Download className="w-3.5 h-3.5 text-[#e8bc52]" />
-              <span>
-                {downloadState === 'downloading'
-                  ? '下載中'
-                  : downloadState === 'done'
-                    ? '已下載'
-                    : '離線版'}
-              </span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="p-1.5 text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer"
-            aria-label={isMuted ? '開啟音效' : '靜音'}
-          >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-        </div>
-      </header>
-      {showOfflineDownload && downloadState === 'error' && (
-        <div className="xl:hidden fixed top-12 left-0 right-0 z-30 px-4 py-1.5 bg-[#221612]/95 border-b border-[#a83226]/60 text-[11px] text-[#f0c7b8] text-center">
-          預覽環境可能限制下載，請試
-          <a
-            href={OFFLINE_DOWNLOAD_PATH}
-            download={OFFLINE_DOWNLOAD_FILENAME}
-            className="mx-1 text-[#f2d07e] underline underline-offset-2"
-          >
-            直接連結
-          </a>
-          或至 GitHub Releases 下載。
-        </div>
-      )}
+              直接連結
+            </a>
+            或至 GitHub Releases 下載。
+          </div>
+        )}
+      </div>
 
       {/* CENTER VERTICAL HANGING SCROLL VIEWPORT */}
       <div
