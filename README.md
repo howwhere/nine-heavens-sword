@@ -38,6 +38,7 @@
 - **滑鼠左鍵（點擊或按住）**：連發長尖青金劍氣
 
 ## 開發備註
+- **AI 交接／企劃擴充規格書**：請見 [`GAME_SPEC.md`](./GAME_SPEC.md)（完整記錄現行實作數值、已鎖定不可改動紅線、歷次定案微調與增量提示詞範本）。
 - 上傳至 GitHub 時，commit message 請使用繁體中文註解。
 - 常用指令：
   - `npm run build:offline`：打包單一離線 HTML（同步更新 `dist-offline/` 與 `public/sanjie-yujian-offline.html`）
