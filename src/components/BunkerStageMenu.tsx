@@ -51,9 +51,9 @@ interface BunkerStageMenuProps {
 }
 
 const COVER_THEME_LABEL: Record<RealmName, string> = {
-  人界: '水墨巨岩 / 古剎斷碑',
-  靈界: '幽冥石燈 / 荒原圖騰柱',
-  仙界: '仙宮玉欄 / 雷紋古鼎',
+  人界: '二層古樓 / 酒桶 / 貨箱',
+  靈界: '二層靈閣 / 鎮魂甕 / 幽閣',
+  仙界: '二層仙宮 / 玉罇 / 偏殿',
 };
 
 export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
@@ -197,11 +197,9 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 動態裸裝相對規則・雙模式修為裝備 100% 互通
               </div>
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
-                妖魔依當前<strong className="text-[#1E1B18]">裸裝基礎屬性</strong>即時定標：
-                普攻 <strong className="text-[#1E1B18]">3～6 劍</strong>擊殺、裸裝至多挨{' '}
-                <strong className="text-[#A83226]">5 次</strong>攻擊；穿戴高階飛劍與道袍可發揮破陣壓制優勢。打破{' '}
-                <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 座掩體</strong>可令藏匿妖魔暈眩{' '}
-                <strong className="text-[#1E1B18]">0.6 秒</strong>且本場無法再躲藏。
+                背後平視靜止街機戰場：妖魔將自<strong className="text-[#1E1B18]">一二樓窗戶、正門、招牌陽台、屋頂、酒桶後方與右側長街</strong>探身襲擊。
+                全場 <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>酒桶、貨箱與房屋分區皆可逐步打裂轟塌（轟毀一樓雙牆將引發<strong className="text-[#A83226]">二樓與屋頂連鎖傾塌</strong>），令藏匿妖魔翻滾墜落並暈眩{' '}
+                <strong className="text-[#1E1B18]">0.6 秒</strong>！
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">
@@ -235,7 +233,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.14em] text-[#2b2218]">
                 <Shield className="w-3.5 h-3.5 text-[#9a7930]" />
-                <span>掩體耐久設定（6 座）</span>
+                <span>可破壞物耐久設定（{BUNKER_COVER_COUNT} 處）</span>
               </span>
               <div className="inline-flex border border-[#7b633d]/75 bg-[#e6d6b5]">
                 <button
@@ -437,7 +435,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                   <div className="space-y-1.5 text-[12px] tabular-nums">
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        場地掩體（6 座）
+                        可破壞建築（{BUNKER_COVER_COUNT} 處）
                       </span>
                       <span className="font-semibold text-right">
                         {COVER_THEME_LABEL[st.realm]}

@@ -504,8 +504,8 @@ export const BUNKER_TOTAL_ENEMIES = 30;
 export const BUNKER_WAVE_SIZE = 5;
 export const BUNKER_WAVE_INTERVAL = 5.0; // 每 5 秒生 5 隻（t = 0, 5, 10, 15, 20, 25s 共 6 波）
 export const BUNKER_TOTAL_WAVES = 6;
-export const BUNKER_COVER_COUNT = 6;
-export const BUNKER_SLOTS_PER_COVER = 5;
+export const BUNKER_COVER_COUNT = 9;
+export const BUNKER_SLOTS_PER_COVER = 4;
 
 export type BunkerCoverMode = 'hits' | 'hp';
 export const BUNKER_COVER_MIN_HITS = 1;

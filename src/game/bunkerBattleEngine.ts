@@ -38,8 +38,14 @@ import {
 } from './models';
 import {
   buildBunkerArena,
-  createCoverMesh,
+  buildDestructibleLayout,
+  createBunkerGalleryTextures,
+  createDestructibleMesh,
+  disposeCoverBundle,
+  type AmbushSpotSpec,
+  type BunkerGalleryTextures,
   type CoverMeshBundle,
+  type DestructibleSpec,
 } from './bunkerModels';
 import { soundEngine } from './audio';
 import {
@@ -51,30 +57,14 @@ import {
   type FloatingDamageEvent,
 } from './battleEngine';
 
-const BUNKER_PLAYER_HALF_X = 8.4;
-const STATIC_CAM_POS = new THREE.Vector3(0, 11.4, 21.8);
-const STATIC_CAM_LOOK = new THREE.Vector3(0, 1.35, -8.8);
-
-/** 6 座遮蔽物於靜止全景戰場的雙排錯位配置（前排 3 座、後排 3 座） */
-const COVER_LAYOUT: ReadonlyArray<{ x: number; z: number }> = [
-  // 前中排
-  { x: -6.7, z: -5.4 },
-  { x: 0.0, z: -4.8 },
-  { x: 6.7, z: -5.4 },
-  // 後排
-  { x: -7.5, z: -14.2 },
-  { x: 0.0, z: -13.6 },
-  { x: 7.5, z: -14.2 },
-];
-
-/** 每座掩體後方 5 個錯位潛伏點（6 × 5 = 30，可讓最多 30 隻妖魔整齊躲藏不重疊） */
-const COVER_SLOT_OFFSETS: ReadonlyArray<{ dx: number; dz: number }> = [
-  { dx: 0.0, dz: -2.05 },
-  { dx: -1.18, dz: -2.55 },
-  { dx: 1.18, dz: -2.55 },
-  { dx: -0.64, dz: -3.45 },
-  { dx: 0.64, dz: -3.45 },
-];
+const BUNKER_PLAYER_HALF_X = 9.2;
+/**
+ * Low, behind-the-back static arcade gallery camera (Cabal / Blood Bros framing):
+ * hero stands right at bottom foreground facing the towering 2-story destructible
+ * tavern/shrine/palace facade, foreground wine barrels, and sunlit right street alley.
+ */
+const STATIC_CAM_POS = new THREE.Vector3(0, 3.65, 17.5);
+const STATIC_CAM_LOOK = new THREE.Vector3(0, 3.15, -7.8);
 
 export interface BunkerHudMeta {
   waveCurrent: number;
@@ -99,15 +89,19 @@ export interface BunkerBattleOptions {
 
 interface ActiveCover {
   id: number;
-  x: number;
-  z: number;
+  spec: DestructibleSpec;
   hp: number;
   maxHp: number;
+  damageTier: 0 | 1 | 2 | 3; // 0: intact, 1: <=75%, 2: <=50%, 3: <=25%/last hit
   destroyed: boolean;
+  collapsing: boolean;
+  collapseTimer: number;
+  pendingCollapseDelay: number; // delayed chain-collapse when 1F supports are blasted out
   flashTimer: number;
   hitShakeTimer: number;
+  hpBarBoostTimer: number;
   bundle: CoverMeshBundle;
-  slots: Array<number | null>; // enemy id occupying each of the 5 slots
+  slots: Array<number | null>;
 }
 
 type BunkerEnemyState =
@@ -115,19 +109,22 @@ type BunkerEnemyState =
   | 'hiding'
   | 'peek_out'
   | 'peek_return'
+  | 'falling_stun'
   | 'stunned'
   | 'exposed'
   | 'boss';
-
-type PeekDir = 'top' | 'left' | 'right';
 
 interface ActiveBunkerEnemy {
   id: number;
   bundle: EnemyMeshBundle;
   x: number;
+  y: number;
   z: number;
-  altitude: number;
+  velY: number;
+  spinZ: number;
+  baseScale: number;
   homeX: number;
+  homeY: number;
   homeZ: number;
   hp: number;
   maxHp: number;
@@ -138,10 +135,10 @@ interface ActiveBunkerEnemy {
   canHide: boolean;
   coverId: number | null;
   slotIndex: number;
-  peekDir: PeekDir;
+  spot: AmbushSpotSpec | null;
   peekX: number;
+  peekY: number;
   peekZ: number;
-  peekAlt: number;
   peekTimer: number;
   peekFired: boolean;
   peekHoldTimer: number;
@@ -195,12 +192,26 @@ interface ActiveSpiritStone {
   vacuumSpeed: number;
 }
 
+type ParticleKind =
+  | 'ink'
+  | 'stone'
+  | 'wood'
+  | 'tile'
+  | 'foliage'
+  | 'gold'
+  | 'brightGold'
+  | 'flame'
+  | 'smoke'
+  | 'emerald'
+  | 'boss';
+
 interface ActiveParticle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
   age: number;
   life: number;
   startScale: number;
+  growTo?: number;
   gravity: number;
 }
 
@@ -221,7 +232,6 @@ const _ndc = new THREE.Vector2();
 const _closest = new THREE.Vector3();
 const _hitPt = new THREE.Vector3();
 
-/** Closest parametric t in [0,1] and squared distance from point P to segment AB. */
 function pointToSegmentInfo(
   p: THREE.Vector3,
   a: THREE.Vector3,
@@ -236,7 +246,6 @@ function pointToSegmentInfo(
   return { distSq: p.distanceToSquared(_v3), t };
 }
 
-/** Fast 3D segment vs AABB slab intersection; returns parametric t in [0,1] or null. */
 function segmentIntersectsAabb(
   a: THREE.Vector3,
   b: THREE.Vector3,
@@ -292,7 +301,6 @@ function segmentIntersectsAabb(
   return tmin;
 }
 
-/** Ray vs AABB intersection distance (> 0) for checking whether a cover blocks aim. */
 function rayIntersectsAabbDist(
   ray: THREE.Ray,
   minX: number,
@@ -343,8 +351,11 @@ function rayIntersectsAabbDist(
 }
 
 /**
- * Dedicated independent 3D engine for the second game mode:
- * 「秘境伏魔（靜止戰場・掩體破陣模式）」.
+ * Independent 3D engine for 「秘境伏魔（靜止戰場・掩體破陣模式）」:
+ * Classic Cabal / Blood Bros arcade gallery shooter in ancient Chinese ink-wash style!
+ * - Low static behind-the-back camera framing foreground hero, destructible barrels & 2-story building
+ * - Demons pop out of 1F/2F windows, doorways, balcony signboards, roof ridges, behind barrels & alleys
+ * - Every barrel, crate, wall section, upper floor, roof & side house can be chipped apart & collapsed
  * Leaves original Tower mode (`BattleEngine`) 100% untouched.
  */
 export class BunkerBattleEngine {
@@ -369,19 +380,17 @@ export class BunkerBattleEngine {
   private camera: THREE.PerspectiveCamera;
   private envTex: THREE.Texture | null = null;
   private textures: BattleTextureSet;
+  private galleryTex: BunkerGalleryTextures;
   private worldHandles: WorldAnimatedHandles;
   private swordsman: SwordsmanRig;
   private raycaster = new THREE.Raycaster();
 
   // Shared lightweight particle geometries & materials
-  private particleGeo = new THREE.DodecahedronGeometry(0.16, 0);
-  private ringGeo = new THREE.RingGeometry(0.32, 0.54, 24);
-  private inkMat = new THREE.MeshBasicMaterial({ color: 0x1b1815, transparent: true });
-  private stoneMat = new THREE.MeshBasicMaterial({ color: 0x9e9a90, transparent: true });
-  private goldSparkMat = new THREE.MeshBasicMaterial({ color: 0xd8b86a, transparent: true });
-  private brightGoldMat = new THREE.MeshBasicMaterial({ color: 0xf6cf65, transparent: true });
-  private emeraldSparkMat = new THREE.MeshBasicMaterial({ color: 0x39c08b, transparent: true });
-  private bossSparkMat = new THREE.MeshBasicMaterial({ color: 0xff4e36, transparent: true });
+  private particleGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  private plankGeo = new THREE.BoxGeometry(0.42, 0.12, 0.18);
+  private puffGeo = new THREE.SphereGeometry(0.36, 7, 6);
+  private ringGeo = new THREE.RingGeometry(0.34, 0.56, 24);
+  private particleMats: Record<ParticleKind, THREE.MeshBasicMaterial>;
 
   // Gameplay state
   private disposed = false;
@@ -408,7 +417,7 @@ export class BunkerBattleEngine {
   private fireKick = 0;
   private shakeIntensity = 0;
 
-  private aimPoint = new THREE.Vector3(0, 1.5, -10);
+  private aimPoint = new THREE.Vector3(0, 2.8, -5);
   private lockedEnemyId: number | null = null;
   private lockedScreenX = 0;
   private lockedScreenY = 0;
@@ -431,7 +440,7 @@ export class BunkerBattleEngine {
   private stoneSoundCount = 0;
   private stoneSoundCooldown = 0;
 
-  // 30-enemy 6-wave spawning state (5 immediately at t=0s, then 5 every 5.0s)
+  // 30-enemy 6-wave spawning state (5 at t=0s, then 5 every 5.0s)
   private readonly normalTotal: number;
   private wavesSpawned = 0;
   private nextWaveTimer = 0;
@@ -476,7 +485,7 @@ export class BunkerBattleEngine {
     this.options = options;
     this.isSoftwareGl = detectSoftwareWebGL();
 
-    // Compute strict dynamic unarmored formulas at battle launch
+    // Strict dynamic unarmored formulas at battle launch
     this.stageEnemyHp = getBunkerEnemyHp(stage.id, options.spiritPoints);
     this.stageEnemyAtk = getBunkerEnemyAttack(options.hpPoints);
     this.coverMode = options.coverMode === 'hp' ? 'hp' : 'hits';
@@ -490,7 +499,7 @@ export class BunkerBattleEngine {
     this.stageBossHp = getBunkerBossHp(options.spiritPoints);
     this.stageBossAtk = getBunkerBossAttack(options.hpPoints);
     this.normalTotal = stage.hasBoss
-      ? BUNKER_TOTAL_ENEMIES - 1 // Stage 9: 29 normal + 1 Boss「九天魔尊」= 30
+      ? BUNKER_TOTAL_ENEMIES - 1
       : BUNKER_TOTAL_ENEMIES;
 
     this.maxHp = Math.max(1, Math.round(loadout.maxHp));
@@ -500,8 +509,33 @@ export class BunkerBattleEngine {
 
     this.width = Math.max(1, container.clientWidth);
     this.height = Math.max(1, container.clientHeight);
-    this.pointerClientX = this.width * 0.5;
-    this.pointerClientY = this.height * 0.45;
+    this.pointerClientX = this.width * 0.48;
+    this.pointerClientY = this.height * 0.44;
+
+    this.particleMats = {
+      ink: new THREE.MeshBasicMaterial({ color: 0x1b1815 }),
+      stone: new THREE.MeshBasicMaterial({ color: 0xaba292 }),
+      wood: new THREE.MeshBasicMaterial({ color: 0xb5844c }),
+      tile: new THREE.MeshBasicMaterial({
+        color:
+          stage.realm === '仙界'
+            ? 0xd9a23b
+            : stage.realm === '靈界'
+              ? 0x35646e
+              : 0xb33d2d,
+      }),
+      foliage: new THREE.MeshBasicMaterial({ color: 0x4b7840 }),
+      gold: new THREE.MeshBasicMaterial({ color: 0xd8b86a }),
+      brightGold: new THREE.MeshBasicMaterial({ color: 0xffe074 }),
+      flame: new THREE.MeshBasicMaterial({ color: 0xff6b22 }),
+      smoke: new THREE.MeshBasicMaterial({
+        color: 0x5c5349,
+        transparent: true,
+        opacity: 0.72,
+      }),
+      emerald: new THREE.MeshBasicMaterial({ color: 0x39c08b }),
+      boss: new THREE.MeshBasicMaterial({ color: 0xff442b }),
+    };
 
     // 1. WebGLRenderer
     this.renderer = new THREE.WebGLRenderer({
@@ -524,10 +558,10 @@ export class BunkerBattleEngine {
     this.renderer.setSize(this.width, this.height, false);
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, gentle atmospheric fog & RoomEnvironment
+    // 2. Scene, gentle atmospheric fog & mandatory RoomEnvironment reflection
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(stage.fogColor);
-    this.scene.fog = new THREE.FogExp2(stage.fogColor, stage.fogDensity * 0.72);
+    this.scene.fog = new THREE.FogExp2(stage.fogColor, stage.fogDensity * 0.56);
 
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -538,7 +572,7 @@ export class BunkerBattleEngine {
       this.envTex = null;
     }
 
-    // 3. COMPLETELY STATIC panoramic overhead-angled camera (never tracks playerX!)
+    // 3. Static low eye-level behind-the-back arcade gallery camera
     const aspect = this.width / this.height;
     this.camera = new THREE.PerspectiveCamera(
       this.computeStaticFov(aspect),
@@ -549,41 +583,47 @@ export class BunkerBattleEngine {
     this.camera.position.copy(STATIC_CAM_POS);
     this.camera.lookAt(STATIC_CAM_LOOK);
 
-    // 4. Balanced 3-point lighting rig
+    // 4. Warm/cool 3-point outdoor lighting rig
     const hemi = new THREE.HemisphereLight(
       stage.ambientSky,
       stage.ambientGround,
-      stage.isDarkSky ? 1.18 : 1.35,
+      stage.isDarkSky ? 1.25 : 1.42,
     );
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(
       stage.keyLightColor,
-      stage.keyLightIntensity,
+      stage.keyLightIntensity * 1.08,
     );
-    keyLight.position.set(16, 32, 16);
+    keyLight.position.set(14, 24, 20);
     if (!this.isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 6;
-      keyLight.shadow.camera.far = 90;
+      keyLight.shadow.camera.near = 4;
+      keyLight.shadow.camera.far = 75;
       keyLight.shadow.camera.left = -20;
       keyLight.shadow.camera.right = 20;
-      keyLight.shadow.camera.top = 24;
-      keyLight.shadow.camera.bottom = -22;
+      keyLight.shadow.camera.top = 18;
+      keyLight.shadow.camera.bottom = -12;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.02;
     }
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(stage.rimLightColor, 0.75);
-    rimLight.position.set(-14, 16, -28);
+    const rimLight = new THREE.DirectionalLight(stage.rimLightColor, 0.72);
+    rimLight.position.set(-16, 14, -22);
     this.scene.add(rimLight);
 
-    // 5. Textures, flat ink-wash courtyard arena, 6 destructible covers & hero swordsman
+    // 5. Procedural textures, gallery street arena, 9 destructible structures & hero swordsman
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createBattleTextures(stage, maxAniso);
-    this.worldHandles = buildBunkerArena(this.scene, stage, this.textures);
+    this.galleryTex = createBunkerGalleryTextures(stage, maxAniso);
+    this.worldHandles = buildBunkerArena(
+      this.scene,
+      stage,
+      this.textures,
+      this.galleryTex,
+    );
     this.initCovers();
 
     this.swordsman = createSwordsman(this.textures.shadow, maxAniso);
@@ -622,8 +662,8 @@ export class BunkerBattleEngine {
       this.handleContextLostBound,
     );
 
-    // Immediately spawn Wave 1 (5 enemies at t = 0s)
-    this.spawnNextWave();
+    // Spawn Wave 1 immediately (5 demons fanned across windows, doorway, balcony, barrel & alley!)
+    this.spawnNextWave(true);
     this.emitHud();
     this.emitBunkerMeta();
 
@@ -632,30 +672,41 @@ export class BunkerBattleEngine {
   }
 
   private computeStaticFov(aspect: number): number {
-    if (aspect >= 1.5) return 47;
-    if (aspect >= 1.2) return 54;
-    if (aspect >= 0.9) return 62;
-    return 70;
+    if (aspect >= 1.65) return 46;
+    if (aspect >= 1.35) return 52;
+    if (aspect >= 1.05) return 59;
+    return 67;
   }
 
   private initCovers(): void {
+    const specs = buildDestructibleLayout(this.stage);
     const barSegments = this.coverMode === 'hits' ? this.stageCoverHits : 4;
-    this.covers = COVER_LAYOUT.map((pos, idx) => {
-      const bundle = createCoverMesh(this.stage, idx, this.textures, barSegments);
-      bundle.group.position.set(pos.x, 0, pos.z);
+    this.covers = specs.map((spec) => {
+      const bundle = createDestructibleMesh(
+        this.stage,
+        spec,
+        this.textures,
+        this.galleryTex,
+        barSegments,
+      );
+      bundle.group.position.set(spec.x, spec.y, spec.z);
       bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
       this.scene.add(bundle.group);
       return {
-        id: idx,
-        x: pos.x,
-        z: pos.z,
+        id: spec.id,
+        spec,
         hp: this.stageCoverHp,
         maxHp: this.stageCoverHp,
+        damageTier: 0,
         destroyed: false,
+        collapsing: false,
+        collapseTimer: 0,
+        pendingCollapseDelay: -1,
         flashTimer: 0,
         hitShakeTimer: 0,
+        hpBarBoostTimer: 0,
         bundle,
-        slots: new Array<number | null>(COVER_SLOT_OFFSETS.length).fill(null),
+        slots: new Array<number | null>(spec.spots.length).fill(null),
       };
     });
   }
@@ -877,17 +928,17 @@ export class BunkerBattleEngine {
   private updateWorldDecor(dt: number): void {
     const t = this.elapsed;
     this.worldHandles.haloRings.forEach((ring, i) => {
-      ring.rotation.z += dt * (i % 2 === 0 ? 0.08 : -0.06);
+      ring.rotation.z += dt * (i % 2 === 0 ? 0.06 : -0.05);
     });
     for (const c of this.worldHandles.clouds) {
-      c.mesh.position.x = c.baseX + Math.sin(t * c.speed + c.phase) * 3.0;
+      c.mesh.position.x = c.baseX + Math.sin(t * c.speed + c.phase) * 3.2;
     }
     for (const w of this.worldHandles.wisps) {
-      w.mesh.position.y = w.baseY + Math.sin(t * 2.1 + w.phase) * 0.35;
-      w.mesh.rotation.y += dt * 1.4;
+      w.mesh.position.y = w.baseY + Math.sin(t * 2.0 + w.phase) * 0.25;
+      w.mesh.rotation.y += dt * 1.2;
     }
     if (this.worldHandles.groundArray) {
-      this.worldHandles.groundArray.rotation.z += dt * 0.12;
+      this.worldHandles.groundArray.rotation.z += dt * 0.08;
     }
   }
 
@@ -895,9 +946,9 @@ export class BunkerBattleEngine {
     const input =
       (this.moveRight || this.touchRight ? 1 : 0) -
       (this.moveLeft || this.touchLeft ? 1 : 0);
-    const maxSpeed = 12.2; // crisp lateral speed across slightly wider courtyard track
+    const maxSpeed = 12.6;
     const targetVel = input * maxSpeed;
-    this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12, dt);
+    this.playerVelX = THREE.MathUtils.damp(this.playerVelX, targetVel, 12.5, dt);
     this.playerX = THREE.MathUtils.clamp(
       this.playerX + this.playerVelX * dt,
       -BUNKER_PLAYER_HALF_X,
@@ -973,7 +1024,35 @@ export class BunkerBattleEngine {
   }
 
   private getEnemyCenterY(e: ActiveBunkerEnemy): number {
-    return e.bundle.body.position.y + e.bundle.centerHeight;
+    return e.y + e.bundle.body.position.y + e.bundle.centerHeight * e.baseScale;
+  }
+
+  private isEnemyInsideOpening(e: ActiveBunkerEnemy, c: ActiveCover): boolean {
+    if (e.state === 'hiding' || c.spec.openings.length === 0) return false;
+    const ey = this.getEnemyCenterY(e);
+    for (const op of c.spec.openings) {
+      if (
+        e.x >= op.minX - 0.35 &&
+        e.x <= op.maxX + 0.35 &&
+        ey >= op.minY - 0.2 &&
+        ey <= op.maxY + 0.55
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isConcealedInsideStructure(e: ActiveBunkerEnemy): boolean {
+    if (e.state !== 'hiding' || !e.spot || e.coverId === null) return false;
+    const c = this.covers[e.coverId];
+    if (!c || c.destroyed) return false;
+    return (
+      e.spot.behavior === 'window_1f' ||
+      e.spot.behavior === 'window_2f' ||
+      e.spot.behavior === 'doorway_rush' ||
+      e.spot.behavior === 'balcony_sign'
+    );
   }
 
   private updateAim(): void {
@@ -984,19 +1063,20 @@ export class BunkerBattleEngine {
     this.raycaster.setFromCamera(_ndc, this.camera);
     const ray = this.raycaster.ray;
 
-    // 1. Check nearest intact cover along the pointer ray
+    // 1. Check nearest intact destructible prop / building section along the ray
     let nearestCoverDist = Infinity;
     let aimedCover: ActiveCover | null = null;
     for (const c of this.covers) {
       if (c.destroyed) continue;
+      const s = c.spec;
       const d = rayIntersectsAabbDist(
         ray,
-        c.x - c.bundle.halfWidth,
-        c.x + c.bundle.halfWidth,
-        0,
-        c.bundle.height,
-        c.z - c.bundle.halfDepth,
-        c.z + c.bundle.halfDepth,
+        s.x - s.halfWidth,
+        s.x + s.halfWidth,
+        s.y,
+        s.y + s.height,
+        s.z - s.halfDepth,
+        s.z + s.halfDepth,
       );
       if (d !== null && d < nearestCoverDist) {
         nearestCoverDist = d;
@@ -1004,20 +1084,28 @@ export class BunkerBattleEngine {
       }
     }
 
-    // 2. Magnetic lock-on toward visible (non-shielded) enemies near the ray
+    // 2. Magnetic lock-on to visible enemies (prioritizing enemies peeking from windows/barrels!)
     let bestEnemy: ActiveBunkerEnemy | null = null;
     let bestScore = Infinity;
 
     for (const e of this.enemies) {
+      if (this.isConcealedInsideStructure(e)) continue;
       const ey = this.getEnemyCenterY(e);
       _v4.set(e.x, ey, e.z);
       _v2.subVectors(_v4, ray.origin);
       const along = _v2.dot(ray.direction);
       if (along <= 1.0) continue;
 
-      // Do not snap behind an intact cover if player is aiming directly at that cover
-      if (e.state === 'hiding' && aimedCover && aimedCover.id === e.coverId && nearestCoverDist < along) {
-        continue;
+      // Skip enemies strictly shielded behind an intact foreground prop/wall
+      if (aimedCover && nearestCoverDist + 0.6 < along) {
+        const inWindow =
+          aimedCover.id === e.coverId && this.isEnemyInsideOpening(e, aimedCover);
+        const peekingOverOwn =
+          aimedCover.id === e.coverId &&
+          (e.state === 'peek_out' || e.state === 'peek_return');
+        if (!inWindow && !peekingOverOwn) {
+          continue;
+        }
       }
 
       ray.closestPointToPoint(_v4, _closest);
@@ -1025,11 +1113,11 @@ export class BunkerBattleEngine {
       const magnetRadius = e.isBoss
         ? 2.4
         : e.state === 'hiding'
-          ? 0.55
-          : Math.max(e.bundle.hitRadius * 0.84, 0.9);
+          ? 0.48
+          : Math.max(e.bundle.hitRadius * e.baseScale * 0.92, 0.98);
 
       if (perpDist <= magnetRadius) {
-        const score = perpDist + along * 0.012;
+        const score = perpDist + along * 0.01;
         if (score < bestScore) {
           bestScore = score;
           bestEnemy = e;
@@ -1046,22 +1134,22 @@ export class BunkerBattleEngine {
       this.lockedScreenX = ((_v1.x + 1) * 0.5) * this.width;
       this.lockedScreenY = ((-_v1.y + 1) * 0.5) * this.height;
     } else if (aimedCover) {
-      // Aim directly onto the struck front face of the intact cover
+      // Aim directly onto the struck facade / barrel surface
       this.lockedEnemyId = null;
       _v1.copy(ray.origin).addScaledVector(ray.direction, nearestCoverDist);
-      this.aimPoint.set(_v1.x, Math.max(0.8, _v1.y), _v1.z);
+      this.aimPoint.set(_v1.x, Math.max(0.5, _v1.y), _v1.z);
     } else {
       this.lockedEnemyId = null;
-      // Intersect ray with horizontal chest-height plane y = 1.45 across flat courtyard
-      let t = 34;
-      if (ray.direction.y < -0.02) {
-        const hitT = (1.45 - ray.origin.y) / ray.direction.y;
-        if (hitT > 3 && hitT < 75) t = hitT;
+      // Intersect ray with gallery facade plane z = -5.5 for snappy sky/alley aiming
+      let t = 24;
+      if (Math.abs(ray.direction.z) > 0.05) {
+        const planeT = (-5.5 - ray.origin.z) / ray.direction.z;
+        if (planeT > 3 && planeT < 60) t = planeT;
       }
       _v1.copy(ray.origin).addScaledVector(ray.direction, t);
-      _v1.x = THREE.MathUtils.clamp(_v1.x, -15, 15);
-      _v1.z = THREE.MathUtils.clamp(_v1.z, -28, PLAYER_Z - 3.5);
-      _v1.y = THREE.MathUtils.clamp(_v1.y, 0.9, 11);
+      _v1.x = THREE.MathUtils.clamp(_v1.x, -18, 18);
+      _v1.y = THREE.MathUtils.clamp(_v1.y, 0.6, 13.5);
+      _v1.z = THREE.MathUtils.clamp(_v1.z, -24, PLAYER_Z - 3.0);
       this.aimPoint.copy(_v1);
     }
   }
@@ -1109,7 +1197,7 @@ export class BunkerBattleEngine {
     mesh.rotateZ(tiltAngles[this.slashIndex % tiltAngles.length]);
     this.scene.add(mesh);
 
-    const speed = 64;
+    const speed = 68;
     const vel = _v1.clone().multiplyScalar(speed);
     const maxSweepHits =
       activeWidth >= 5 ? 4 : activeWidth === 4 ? 3 : activeWidth === 3 ? 2 : 1;
@@ -1131,17 +1219,16 @@ export class BunkerBattleEngine {
       postHitTimer: 0,
     });
 
-    // Clean sword-qi launch (no blue bubble particles near sword)
+    // Clean sword-qi launch (no blue bubble particles)
     soundEngine.playSwordSlash();
   }
 
   private updateWaveSpawning(dt: number): void {
-    // 6 waves of 5 normal enemies every 5.0s (Wave 6 on Stage 9 spawns 4 -> total 29 normal)
     if (this.spawnedCount < this.normalTotal) {
       this.nextWaveTimer -= dt;
       this.metaHudAccum += dt;
       if (this.nextWaveTimer <= 0) {
-        this.spawnNextWave();
+        this.spawnNextWave(false);
         this.metaHudAccum = 0;
         this.emitBunkerMeta();
       } else if (this.metaHudAccum >= 0.25) {
@@ -1151,7 +1238,7 @@ export class BunkerBattleEngine {
       return;
     }
 
-    // Stage 9 final 30th enemy: Boss「九天魔尊」descends at center after all 29 guards are slain
+    // Stage 9 final 30th enemy: Boss「九天魔尊」descends after all 29 demons fall
     if (this.stage.hasBoss && !this.bossSpawned && this.enemies.length === 0) {
       this.bossDelayTimer -= dt;
       if (this.bossDelayTimer <= 0) {
@@ -1160,7 +1247,7 @@ export class BunkerBattleEngine {
     }
   }
 
-  private spawnNextWave(): void {
+  private spawnNextWave(isOpeningWave: boolean): void {
     const remainingNormal = this.normalTotal - this.spawnedCount;
     if (remainingNormal <= 0) return;
 
@@ -1169,15 +1256,35 @@ export class BunkerBattleEngine {
     this.nextWaveTimer =
       this.spawnedCount + batch < this.normalTotal ? BUNKER_WAVE_INTERVAL : 0;
 
+    // On opening wave, immediately showcase the signature gallery spots
+    // (1F window, 1F doorway, 2F balcony/window, foreground barrel, right alley!)
+    const openingPreferred = [3, 4, 5, 0, 8];
     for (let i = 0; i < batch; i++) {
-      this.spawnNormalEnemy(this.spawnedCount);
+      const prefCoverId = isOpeningWave ? openingPreferred[i] : undefined;
+      this.spawnNormalEnemy(this.spawnedCount, prefCoverId, isOpeningWave);
     }
     this.emitHud();
   }
 
-  private assignLeastCrowdedCoverSlot(
+  private assignCoverSpot(
     enemyId: number,
-  ): { coverId: number; slotIndex: number; x: number; z: number } | null {
+    preferredCoverId?: number,
+  ): { coverId: number; slotIndex: number; spot: AmbushSpotSpec } | null {
+    if (preferredCoverId !== undefined) {
+      const pref = this.covers[preferredCoverId];
+      if (pref && !pref.destroyed) {
+        const freeIdx = pref.slots.findIndex((s) => s === null);
+        if (freeIdx !== -1) {
+          pref.slots[freeIdx] = enemyId;
+          return {
+            coverId: pref.id,
+            slotIndex: freeIdx,
+            spot: pref.spec.spots[freeIdx],
+          };
+        }
+      }
+    }
+
     const candidates: Array<{ cover: ActiveCover; occupied: number; freeIdx: number }> = [];
     for (const c of this.covers) {
       if (c.destroyed) continue;
@@ -1193,17 +1300,14 @@ export class BunkerBattleEngine {
     }
     if (candidates.length === 0) return null;
 
-    // Sort by least occupied, break ties randomly so demons spread evenly across all 6 covers
     const minOcc = Math.min(...candidates.map((c) => c.occupied));
     const tied = candidates.filter((c) => c.occupied === minOcc);
     const pick = tied[Math.floor(Math.random() * tied.length)];
     pick.cover.slots[pick.freeIdx] = enemyId;
-    const off = COVER_SLOT_OFFSETS[pick.freeIdx];
     return {
       coverId: pick.cover.id,
       slotIndex: pick.freeIdx,
-      x: pick.cover.x + off.dx,
-      z: pick.cover.z + off.dz,
+      spot: pick.cover.spec.spots[pick.freeIdx],
     };
   }
 
@@ -1215,105 +1319,176 @@ export class BunkerBattleEngine {
     }
     e.coverId = null;
     e.slotIndex = -1;
+    e.spot = null;
   }
 
-  private spawnNormalEnemy(variantIdx: number): void {
-    this.spawnedCount += 1;
-    const id = this.nextEnemyId++;
-
-    // Random entry from TOP sky, LEFT edge, or RIGHT edge
-    const entryRoll = Math.random();
-    let spawnX = 0;
-    let spawnZ = -26;
-    let startAlt = 0;
-    let isWinged = false;
-
-    if (entryRoll < 0.36) {
-      // Top high-altitude dive-in
-      spawnX = (Math.random() * 2 - 1) * 11.5;
-      spawnZ = -25.5 - Math.random() * 3.5;
-      startAlt = 8.5 + Math.random() * 3.8;
-      isWinged = true;
-    } else if (entryRoll < 0.68) {
-      // Left boundary dash-in
-      spawnX = -15.4 - Math.random() * 1.8;
-      spawnZ = -19.5 + Math.random() * 14.5;
-      isWinged = Math.random() < 0.28;
-      startAlt = isWinged ? 2.4 : 0;
-    } else {
-      // Right boundary dash-in
-      spawnX = 15.4 + Math.random() * 1.8;
-      spawnZ = -19.5 + Math.random() * 14.5;
-      isWinged = Math.random() < 0.28;
-      startAlt = isWinged ? 2.4 : 0;
+  private pickPeekCoords(spot: AmbushSpotSpec): { x: number; y: number; z: number } {
+    if (spot.altPeekDirs && spot.altPeekDirs.length > 0) {
+      const d = spot.altPeekDirs[Math.floor(Math.random() * spot.altPeekDirs.length)];
+      return {
+        x: spot.hideX + d.dx,
+        y: spot.hideY + d.dy,
+        z: spot.hideZ + d.dz,
+      };
     }
+    return { x: spot.peekX, y: spot.peekY, z: spot.peekZ };
+  }
 
-    const assigned = this.assignLeastCrowdedCoverSlot(id);
-    const homeX = assigned ? assigned.x : (Math.random() * 2 - 1) * 9.5;
-    const homeZ = assigned ? assigned.z : -17.5 + Math.random() * 12.5;
+  private spawnNormalEnemy(
+    variantIndex: number,
+    preferredCoverId?: number,
+    isOpeningWave = false,
+  ): void {
+    const id = this.nextEnemyId++;
+    this.spawnedCount += 1;
+
+    const assignment = this.assignCoverSpot(id, preferredCoverId);
+    const spotBehavior = assignment?.spot.behavior;
+    const isWinged =
+      spotBehavior === 'roof_ridge'
+        ? Math.random() < 0.72
+        : spotBehavior === 'window_1f' || spotBehavior === 'window_2f'
+          ? false
+          : Math.random() < 0.25;
 
     const bundle = createEnemyMesh(
       this.stage,
-      variantIdx,
+      variantIndex,
       false,
       this.textures,
       isWinged,
     );
-    bundle.group.position.set(spawnX, 0, spawnZ);
-    bundle.body.position.y = startAlt;
-    bundle.hpBarBg.position.y = bundle.hpBarBaseY + startAlt;
+    const scaleMul = assignment?.spot.scaleMul ?? 0.92;
+    bundle.body.scale.multiplyScalar(scaleMul);
+
+    let homeX = (Math.random() - 0.5) * 16;
+    let homeY = 0;
+    let homeZ = -1.5 - Math.random() * 8.5;
+    let spawnX = homeX;
+    let spawnY = 0;
+    let spawnZ = homeZ;
+    let startState: BunkerEnemyState = 'entering';
+
+    if (assignment) {
+      const sp = assignment.spot;
+      homeX = sp.hideX;
+      homeY = sp.hideY;
+      homeZ = sp.hideZ;
+
+      if (
+        sp.behavior === 'window_1f' ||
+        sp.behavior === 'window_2f' ||
+        sp.behavior === 'doorway_rush' ||
+        sp.behavior === 'balcony_sign'
+      ) {
+        // Appear straight inside the dark building interior so they pop out of windows/doors!
+        spawnX = sp.hideX;
+        spawnY = sp.hideY;
+        spawnZ = sp.hideZ;
+        startState = 'hiding';
+      } else if (sp.behavior === 'roof_ridge') {
+        spawnX = sp.hideX + (Math.random() - 0.5) * 3;
+        spawnY = sp.hideY + 5.2;
+        spawnZ = sp.hideZ - 2.5;
+        startState = 'entering';
+      } else if (sp.behavior === 'alley_peek') {
+        // Sprint in from far-right open road or down the receding alley!
+        const fromRight = Math.random() < 0.55;
+        spawnX = fromRight ? 17.5 : 8.5 + Math.random() * 3.5;
+        spawnY = 0;
+        spawnZ = fromRight ? sp.hideZ + (Math.random() - 0.5) * 2.5 : -20;
+        startState = 'entering';
+      } else {
+        // Foreground barrels / crates: dash in quickly from nearest side margin or doorway!
+        const fromLeft = sp.hideX < 0;
+        spawnX = fromLeft ? -16.8 : 16.8;
+        spawnY = isWinged ? 7.5 : 0;
+        spawnZ = sp.hideZ + (Math.random() - 0.5) * 1.8;
+        startState = 'entering';
+      }
+    } else {
+      // All structures already demolished — rush in from left / right / top sky!
+      const edge = Math.floor(Math.random() * 3);
+      if (edge === 0) {
+        spawnX = -17;
+        spawnY = isWinged ? 6.5 : 0;
+        spawnZ = -2 - Math.random() * 8;
+      } else if (edge === 1) {
+        spawnX = 17;
+        spawnY = isWinged ? 6.5 : 0;
+        spawnZ = -2 - Math.random() * 8;
+      } else {
+        spawnX = (Math.random() - 0.5) * 14;
+        spawnY = 12.5;
+        spawnZ = -12 - Math.random() * 5;
+      }
+    }
+
+    bundle.group.position.set(spawnX, spawnY, spawnZ);
     bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
     this.scene.add(bundle.group);
+
+    const peek = assignment
+      ? this.pickPeekCoords(assignment.spot)
+      : { x: homeX, y: homeY, z: homeZ };
+
+    // Opening wave peeks out almost immediately so the gallery bursts alive right away!
+    const initPeekDelay = isOpeningWave
+      ? 0.25 + (variantIndex % 5) * 0.28
+      : 0.75 + Math.random() * 1.45;
 
     this.enemies.push({
       id,
       bundle,
       x: spawnX,
+      y: spawnY,
       z: spawnZ,
-      altitude: startAlt,
+      velY: 0,
+      spinZ: 0,
+      baseScale: bundle.body.scale.x,
       homeX,
+      homeY,
       homeZ,
       hp: this.stageEnemyHp,
       maxHp: this.stageEnemyHp,
       attack: this.stageEnemyAtk,
       isBoss: false,
       isWinged,
-      state: 'entering',
-      canHide: Boolean(assigned),
-      coverId: assigned ? assigned.coverId : null,
-      slotIndex: assigned ? assigned.slotIndex : -1,
-      peekDir: 'top',
-      peekX: homeX,
-      peekZ: homeZ,
-      peekAlt: 0,
-      peekTimer: 1.1 + Math.random() * 1.6,
+      state: startState,
+      canHide: assignment !== null,
+      coverId: assignment ? assignment.coverId : null,
+      slotIndex: assignment ? assignment.slotIndex : -1,
+      spot: assignment ? assignment.spot : null,
+      peekX: peek.x,
+      peekY: peek.y,
+      peekZ: peek.z,
+      peekTimer: initPeekDelay,
       peekFired: false,
       peekHoldTimer: 0,
       peekElapsed: 0,
       stunTimer: 0,
       windupTimer: 0,
-      exposedAttackTimer: 1.8 + Math.random() * 1.6,
-      age: 0,
+      exposedAttackTimer: 1.5 + Math.random() * 1.6,
+      age: Math.random() * 2,
       phase: Math.random() * Math.PI * 2,
       flashTimer: 0,
-      enterSpeed: 11.2 + Math.random() * 3.4,
+      enterSpeed: 9.8 + Math.random() * 3.4,
     });
-
-    _v1.set(spawnX, startAlt + 1.4, spawnZ);
-    this.spawnBurst(_v1, 5, 'ink', 4.5);
   }
 
   private spawnBoss(): void {
     this.bossSpawned = true;
-    this.spawnedCount += 1;
     const id = this.nextEnemyId++;
+    const bundle = createEnemyMesh(
+      this.stage,
+      99,
+      true,
+      this.textures,
+      false,
+    );
     const spawnX = 0;
-    const spawnZ = -12.8;
-
-    const bundle = createEnemyMesh(this.stage, 9, true, this.textures, false);
-    bundle.group.position.set(spawnX, 0, spawnZ);
-    bundle.body.position.y = 8.0;
-    bundle.hpBarBg.position.y = bundle.hpBarBaseY + 8.0;
+    const spawnZ = -6.4;
+    bundle.group.position.set(spawnX, 11.5, spawnZ);
     bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
     this.scene.add(bundle.group);
 
@@ -1321,9 +1496,13 @@ export class BunkerBattleEngine {
       id,
       bundle,
       x: spawnX,
+      y: 11.5,
       z: spawnZ,
-      altitude: 8.0,
+      velY: 0,
+      spinZ: 0,
+      baseScale: bundle.body.scale.x,
       homeX: 0,
+      homeY: 0,
       homeZ: spawnZ,
       hp: this.stageBossHp,
       maxHp: this.stageBossHp,
@@ -1334,10 +1513,10 @@ export class BunkerBattleEngine {
       canHide: false,
       coverId: null,
       slotIndex: -1,
-      peekDir: 'top',
+      spot: null,
       peekX: 0,
+      peekY: 0,
       peekZ: spawnZ,
-      peekAlt: 0,
       peekTimer: 0,
       peekFired: false,
       peekHoldTimer: 0,
@@ -1352,46 +1531,92 @@ export class BunkerBattleEngine {
     });
 
     _v1.set(spawnX, 3.8, spawnZ);
-    this.spawnBurst(_v1, 28, 'boss', 11.5);
-    this.spawnShockRing(_v1, 8.5, 0xff4e36);
-    this.shakeIntensity = 0.55;
+    this.spawnFireballExplosion(_v1, 1.5);
+    this.spawnShockRing(_v1, 8.2, 0xff4e36);
+    this.shakeIntensity = 0.58;
     soundEngine.playBossWarning();
     this.callbacks.onBossAppear(this.stage.bossName ?? '九天魔尊');
     this.emitHud();
   }
 
   private updateCovers(dt: number): void {
+    const t = this.elapsed;
     for (const c of this.covers) {
+      // Handle delayed structural chain-collapse (when supporting 1F walls were blasted away!)
+      if (!c.destroyed && c.pendingCollapseDelay >= 0) {
+        c.pendingCollapseDelay -= dt;
+        if (c.pendingCollapseDelay <= 0) {
+          c.pendingCollapseDelay = -1;
+          c.hp = 0;
+          _v1.set(c.spec.x, c.spec.y + c.spec.height * 0.45, c.spec.z + 0.6);
+          this.triggerCoverCollapse(c, _v1.clone(), true);
+          continue;
+        }
+      }
+
+      // Animate active collapsing structure sinking & tilting into smoke/rubble
+      if (c.collapsing) {
+        c.collapseTimer -= dt;
+        const p = 1 - Math.max(0, c.collapseTimer / 0.44);
+        c.bundle.body.position.y = -p * (c.spec.height * 0.72);
+        c.bundle.body.rotation.z = (c.id % 2 === 0 ? 1 : -1) * p * 0.16;
+        c.bundle.body.scale.y = Math.max(0.12, 1 - p * 0.84);
+        c.bundle.body.position.x = Math.sin(t * 62 + c.id) * 0.14 * (1 - p);
+        if (c.collapseTimer <= 0) {
+          c.collapsing = false;
+          c.bundle.body.visible = false;
+          c.bundle.rubbleGroup.visible = true;
+        }
+        continue;
+      }
+
       if (c.destroyed) continue;
+
+      // Subtle breeze sway on hanging calligraphy signboards & lanterns
+      for (const sp of c.bundle.swayParts) {
+        sp.obj.rotation.z = Math.sin(t * 2.1 + sp.phase) * sp.amp;
+      }
+
       const ratio = c.hp / Math.max(1, c.maxHp);
       const isCritical =
         ratio <= 0.25 ||
         (this.coverMode === 'hits' && c.maxHp >= 3 && c.hp === 1);
 
-      // Update crack overlays (50% charred ink cracks -> 25% / final-hit severe fractures)
-      c.bundle.crackStage1.visible = ratio <= 0.5 || isCritical;
-      c.bundle.crackStage2.visible = isCritical;
+      // Update progressive ink cracks & burn decals
+      c.bundle.crackStage1.visible = ratio <= 0.75 || isCritical;
+      c.bundle.crackStage2.visible = ratio <= 0.5 || isCritical;
+      c.bundle.crackStage3.visible = isCritical;
 
-      // Hit recoil shake + continuous micro-tremor when critical
+      // Subtle structural tilt & continuous micro-tremor when critically damaged
       let sx = 0;
+      let sy = 0;
       let sz = 0;
+      let tilt = 0;
+      if (isCritical) {
+        tilt = (c.id % 2 === 0 ? 1 : -1) * 0.025;
+        sy = -0.06;
+      } else if (ratio <= 0.5) {
+        sy = -0.02;
+      }
+
       if (c.hitShakeTimer > 0) {
         c.hitShakeTimer = Math.max(0, c.hitShakeTimer - dt);
-        const amp = (c.hitShakeTimer / 0.14) * 0.16;
+        const amp = (c.hitShakeTimer / 0.14) * 0.18;
         sx += (Math.random() - 0.5) * amp;
         sz += (Math.random() - 0.5) * amp;
       } else if (isCritical) {
-        sx += Math.sin(this.elapsed * 46 + c.id * 1.7) * 0.045;
+        sx += Math.sin(t * 48 + c.id * 1.7) * 0.048;
       }
-      c.bundle.body.position.set(sx, 0, sz);
+      c.bundle.body.position.set(sx, sy, sz);
+      c.bundle.body.rotation.z = tilt;
 
-      // Brief stone flash when hit
+      // Hit flash
       if (c.flashTimer > 0) {
         c.flashTimer = Math.max(0, c.flashTimer - dt);
         const f = c.flashTimer / 0.11;
         for (const mat of c.bundle.flashMaterials) {
-          mat.emissive.setHex(0xe8d5a8);
-          mat.emissiveIntensity = f * 0.65;
+          mat.emissive.setHex(0xffe0a8);
+          mat.emissiveIntensity = f * 0.72;
         }
       } else {
         for (const mat of c.bundle.flashMaterials) {
@@ -1399,7 +1624,13 @@ export class BunkerBattleEngine {
         }
       }
 
-      // Keep durability bar facing static camera
+      // Gently boost durability bar contrast when damaged or freshly hit
+      if (c.hpBarBoostTimer > 0) {
+        c.hpBarBoostTimer = Math.max(0, c.hpBarBoostTimer - dt);
+      }
+      const barAlpha = c.hp < c.maxHp || c.hpBarBoostTimer > 0 ? 0.96 : 0.44;
+      (c.bundle.hpBarBg.material as THREE.MeshBasicMaterial).opacity = barAlpha * 0.9;
+      (c.bundle.hpBarFill.material as THREE.MeshBasicMaterial).opacity = barAlpha;
       c.bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
     }
   }
@@ -1410,56 +1641,153 @@ export class BunkerBattleEngine {
     cover.hp = Math.max(0, cover.hp - loss);
     cover.flashTimer = 0.11;
     cover.hitShakeTimer = 0.14;
+    cover.hpBarBoostTimer = 2.6;
 
-    // Floating red feedback over the cover (hit count in 'hits' mode, damage in 'hp' mode)
-    _v2.set(hitPos.x, Math.max(hitPos.y + 0.55, cover.bundle.height * 0.72), hitPos.z);
+    // Floating red feedback
+    _v2.set(
+      hitPos.x,
+      Math.max(hitPos.y + 0.45, cover.spec.y + cover.spec.height * 0.52),
+      hitPos.z + 0.3,
+    );
     const label =
       this.coverMode === 'hits'
         ? cover.hp <= 0
-          ? '碎裂！'
+          ? '崩碎！'
           : `-1 (${cover.hp}/${cover.maxHp})`
         : `-${damage}`;
     this.emitFloatingTextAtWorld(_v2, label, 'dmg');
 
+    // Update stone-gray / dark-gold durability bar
     const ratio = Math.max(0, Math.min(1, cover.hp / Math.max(1, cover.maxHp)));
     const fullW = cover.bundle.hpBarInnerWidth;
     cover.bundle.hpBarFill.visible = ratio > 0;
     cover.bundle.hpBarFill.scale.x = Math.max(0.0001, ratio);
     cover.bundle.hpBarFill.position.x = -(1 - ratio) * fullW * 0.5;
 
+    // Progressive chip-off milestones (pieces fly off at <=75%, <=50%, <=25%!)
+    const nextTier: 0 | 1 | 2 | 3 =
+      ratio <= 0.25 || (this.coverMode === 'hits' && cover.maxHp >= 3 && cover.hp === 1)
+        ? 3
+        : ratio <= 0.5
+          ? 2
+          : ratio <= 0.75
+            ? 1
+            : 0;
+
+    const debris = cover.spec.debrisStyle;
+    if (nextTier > cover.damageTier && cover.hp > 0) {
+      if (nextTier >= 1 && cover.bundle.chipStage1.visible) {
+        cover.bundle.chipStage1.visible = false;
+        this.spawnBurst(hitPos, 7, debris, 6.8, true);
+      }
+      if (nextTier >= 2 && cover.bundle.chipStage2.visible) {
+        cover.bundle.chipStage2.visible = false;
+        this.spawnBurst(hitPos, 9, debris, 7.6, true);
+        this.spawnBurst(hitPos, 4, 'smoke', 3.4);
+      }
+      if (nextTier >= 3 && cover.bundle.chipStage3.visible) {
+        cover.bundle.chipStage3.visible = false;
+        this.spawnBurst(hitPos, 10, debris, 8.2, true);
+        this.spawnBurst(hitPos, 5, 'flame', 4.6);
+      }
+      cover.damageTier = nextTier;
+    }
+
     const shattered = cover.hp <= 0;
-    soundEngine.playCoverHit(shattered);
-
-    // Stone-gray + ink chip particles
-    this.spawnBurst(hitPos, shattered ? 22 : 6, 'stone', shattered ? 9.5 : 5.4);
-    this.spawnBurst(hitPos, shattered ? 16 : 4, 'ink', shattered ? 8.2 : 4.4);
     if (shattered) {
-      this.spawnBurst(hitPos, 10, 'gold', 7.8);
-      this.spawnShockRing(hitPos, 4.4, 0xd8b86a);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+      this.triggerCoverCollapse(cover, hitPos, false);
+    } else {
+      soundEngine.playCoverHit(false);
+      this.spawnBurst(hitPos, 6, debris, 5.8, debris === 'wood' || debris === 'tile');
+      this.spawnBurst(hitPos, 3, 'ink', 4.4);
+    }
+  }
 
-      cover.destroyed = true;
-      this.scene.remove(cover.bundle.group);
-      cover.bundle.flashMaterials.forEach((m) => m.dispose());
-      cover.slots.fill(null);
+  private triggerCoverCollapse(
+    cover: ActiveCover,
+    hitPos: THREE.Vector3,
+    isChainCollapse: boolean,
+  ): void {
+    if (cover.destroyed) return;
+    cover.destroyed = true;
+    cover.collapsing = true;
+    cover.collapseTimer = 0.44;
+    cover.bundle.hpBarBg.visible = false;
+    cover.bundle.chipStage1.visible = false;
+    cover.bundle.chipStage2.visible = false;
+    cover.bundle.chipStage3.visible = false;
+    cover.slots.fill(null);
 
-      // Stun EVERY demon assigned to this cover for 0.6s and prevent re-hiding!
-      for (const e of this.enemies) {
-        if (e.coverId === cover.id) {
-          e.coverId = null;
-          e.slotIndex = -1;
-          e.canHide = false;
-          e.windupTimer = 0;
+    soundEngine.playCoverHit(true);
+
+    // Classic arcade fiery-ink blossom explosion + heavy debris chunks!
+    const isBig = cover.spec.category === 'building';
+    const debris = cover.spec.debrisStyle;
+    const center = new THREE.Vector3(
+      cover.spec.x,
+      cover.spec.y + cover.spec.height * 0.48,
+      cover.spec.z + 0.5,
+    );
+    this.spawnFireballExplosion(isBig ? center : hitPos, isBig ? 1.25 : 0.85);
+    this.spawnBurst(center, isBig ? 22 : 14, debris, isBig ? 10.5 : 8.2, true);
+    this.spawnBurst(center, isBig ? 14 : 9, 'ink', 7.8);
+    this.spawnShockRing(center, isBig ? 5.8 : 3.6, 0xff8a30);
+    this.shakeIntensity = Math.max(this.shakeIntensity, isBig ? 0.44 : 0.24);
+
+    if (isChainCollapse) {
+      this.emitFloatingTextAtWorld(center, '樓閣傾塌！', 'fury');
+    }
+
+    // Spill & tumble ALL demons hiding/perched at this cover!
+    for (const e of this.enemies) {
+      if (e.coverId === cover.id) {
+        e.coverId = null;
+        e.slotIndex = -1;
+        e.spot = null;
+        e.canHide = false;
+        e.windupTimer = 0;
+        e.bundle.hpBarBg.visible = true;
+        e.homeX = THREE.MathUtils.clamp(e.x + (Math.random() - 0.5) * 2.2, -10.8, 11.2);
+        e.homeY = 0;
+        e.homeZ = THREE.MathUtils.clamp(
+          Math.max(e.z, -5.2) + (Math.random() - 0.5) * 2.0,
+          -9.5,
+          1.2,
+        );
+
+        if (e.y > 0.35) {
+          // Dramatic arcade somersault tumble off the collapsed window/balcony/roof!
+          e.state = 'falling_stun';
+          e.velY = 3.8 + Math.random() * 2.2;
+          e.spinZ = (Math.random() < 0.5 ? 1 : -1) * (9.5 + Math.random() * 3.5);
+          e.stunTimer = 0.6;
+        } else {
           e.state = 'stunned';
           e.stunTimer = 0.6;
-          e.homeX = THREE.MathUtils.clamp(e.x, -10.5, 10.5);
-          e.homeZ = THREE.MathUtils.clamp(e.z, -21, -3.8);
-          _v3.set(e.x, this.getEnemyCenterY(e) + 0.9, e.z);
-          this.emitFloatingTextAtWorld(_v3, '破陣暈眩', 'fury');
+        }
+        _v3.set(e.x, this.getEnemyCenterY(e) + 0.85, e.z);
+        this.emitFloatingTextAtWorld(_v3, '破陣暈眩', 'fury');
+      }
+    }
+
+    // Check structural support: if BOTH 1F sections fall, chain-collapse 2F & roof!
+    for (const other of this.covers) {
+      if (
+        !other.destroyed &&
+        other.pendingCollapseDelay < 0 &&
+        other.spec.supportIds &&
+        other.spec.supportIds.length > 0
+      ) {
+        const allSupportsGone = other.spec.supportIds.every(
+          (sid) => this.covers[sid]?.destroyed,
+        );
+        if (allSupportsGone) {
+          other.pendingCollapseDelay = 0.22;
         }
       }
-      this.emitBunkerMeta();
     }
+
+    this.emitBunkerMeta();
   }
 
   private getMaxConcurrentEnemyOrbs(): number {
@@ -1476,20 +1804,20 @@ export class BunkerBattleEngine {
       e.age += dt;
       let animBob = 0;
       let crouchScaleY = 1;
+      let hideHpBar = false;
 
       if (e.state === 'boss') {
-        // Boss descends dramatically then weaves steadily across mid-back courtyard
-        e.altitude = THREE.MathUtils.damp(e.altitude, 0, 2.8, dt);
-        e.x = Math.sin(e.age * 0.56) * 6.0;
+        e.y = THREE.MathUtils.damp(e.y, 0, 2.8, dt);
+        e.x = Math.sin(e.age * 0.56) * 6.2;
         e.z = e.homeZ + Math.cos(e.age * 0.38) * 1.4;
-        animBob = e.altitude + Math.abs(Math.sin(e.age * 3.6)) * 0.26;
+        animBob = Math.abs(Math.sin(e.age * 3.6)) * 0.26;
 
-        if (e.altitude < 0.8) {
+        if (e.y < 0.8) {
           if (e.windupTimer > 0) {
             e.windupTimer -= dt;
             if (e.windupTimer <= 0) {
               this.fireEnemyProjectile(e);
-              e.exposedAttackTimer = 2.1 + Math.random() * 0.55;
+              e.exposedAttackTimer = 2.0 + Math.random() * 0.55;
             }
           } else {
             e.exposedAttackTimer -= dt;
@@ -1499,95 +1827,79 @@ export class BunkerBattleEngine {
           }
         }
       } else if (e.state === 'entering') {
-        // Re-check cover if destroyed during entry
-        if (e.coverId !== null && this.covers[e.coverId]?.destroyed) {
-          e.coverId = null;
-          e.slotIndex = -1;
-          if (e.canHide) {
-            const alt = this.assignLeastCrowdedCoverSlot(e.id);
-            if (alt) {
-              e.coverId = alt.coverId;
-              e.slotIndex = alt.slotIndex;
-              e.homeX = alt.x;
-              e.homeZ = alt.z;
-            } else {
-              e.canHide = false;
-            }
+        const cover = e.coverId !== null ? this.covers[e.coverId] : null;
+        if (e.canHide && (!cover || cover.destroyed)) {
+          this.releaseEnemySlot(e);
+          const next = this.assignCoverSpot(e.id);
+          if (next) {
+            e.coverId = next.coverId;
+            e.slotIndex = next.slotIndex;
+            e.spot = next.spot;
+            e.homeX = next.spot.hideX;
+            e.homeY = next.spot.hideY;
+            e.homeZ = next.spot.hideZ;
+          } else {
+            e.canHide = false;
+            e.homeY = 0;
           }
         }
 
         const dx = e.homeX - e.x;
+        const dy = e.homeY - e.y;
         const dz = e.homeZ - e.z;
-        const dist = Math.hypot(dx, dz);
+        const dist = Math.hypot(dx, dy, dz);
         const step = e.enterSpeed * dt;
-        if (dist <= Math.max(0.32, step)) {
+        if (dist <= step + 0.18) {
           e.x = e.homeX;
+          e.y = e.homeY;
           e.z = e.homeZ;
-          e.altitude = THREE.MathUtils.damp(e.altitude, 0, 10, dt);
-          if (e.altitude < 0.25) {
-            e.altitude = 0;
-            if (e.canHide && e.coverId !== null && !this.covers[e.coverId].destroyed) {
-              e.state = 'hiding';
-              e.peekTimer = 1.2 + Math.random() * 1.6;
-            } else {
-              e.state = 'exposed';
-              e.exposedAttackTimer = 1.6 + Math.random() * 1.6;
-            }
-          }
+          e.state = e.canHide && e.coverId !== null ? 'hiding' : 'exposed';
+          e.peekTimer = 0.45 + Math.random() * 1.1;
         } else {
           e.x += (dx / dist) * step;
+          e.y += (dy / dist) * step;
           e.z += (dz / dist) * step;
-          e.altitude = THREE.MathUtils.damp(e.altitude, 0, 2.3, dt);
+          animBob = e.isWinged ? Math.sin(e.age * 7) * 0.2 : Math.abs(Math.sin(e.age * 13)) * 0.2;
         }
-        animBob = e.altitude + Math.abs(Math.sin(e.age * 11 + e.phase)) * 0.2;
       } else if (e.state === 'hiding') {
         const cover = e.coverId !== null ? this.covers[e.coverId] : null;
-        if (!cover || cover.destroyed) {
-          e.state = 'exposed';
+        if (!cover || cover.destroyed || !e.spot) {
+          e.state = e.y > 0.35 ? 'falling_stun' : 'stunned';
+          e.stunTimer = 0.6;
           e.canHide = false;
         } else {
           e.x = THREE.MathUtils.damp(e.x, e.homeX, 10, dt);
+          e.y = THREE.MathUtils.damp(e.y, e.homeY, 10, dt);
           e.z = THREE.MathUtils.damp(e.z, e.homeZ, 10, dt);
-          e.altitude = THREE.MathUtils.damp(e.altitude, 0, 10, dt);
-          crouchScaleY = 0.86;
-          animBob = Math.sin(e.age * 3.5 + e.phase) * 0.05;
+          crouchScaleY = 0.64;
+          hideHpBar = this.isConcealedInsideStructure(e);
 
           e.peekTimer -= dt;
           if (e.peekTimer <= 0) {
-            // Randomly pop out ABOVE, LEFT, or RIGHT of the cover
-            const dirs: PeekDir[] = ['top', 'left', 'right'];
-            const dir = dirs[Math.floor(Math.random() * dirs.length)];
-            e.peekDir = dir;
-            if (dir === 'top') {
-              e.peekX = cover.x + (Math.random() - 0.5) * 1.5;
-              e.peekZ = cover.z - 1.55;
-              e.peekAlt = cover.bundle.height + 0.55;
-            } else if (dir === 'left') {
-              e.peekX = cover.x - cover.bundle.halfWidth - 1.18;
-              e.peekZ = cover.z - 0.65;
-              e.peekAlt = e.isWinged ? 0.55 : 0;
-            } else {
-              e.peekX = cover.x + cover.bundle.halfWidth + 1.18;
-              e.peekZ = cover.z - 0.65;
-              e.peekAlt = e.isWinged ? 0.55 : 0;
-            }
+            const pk = this.pickPeekCoords(e.spot);
+            e.peekX = pk.x;
+            e.peekY = pk.y;
+            e.peekZ = pk.z;
             e.peekFired = false;
-            e.peekHoldTimer = 0;
             e.peekElapsed = 0;
+            e.peekHoldTimer = 0;
             e.windupTimer = 0;
             e.state = 'peek_out';
           }
         }
       } else if (e.state === 'peek_out') {
         e.peekElapsed += dt;
-        e.x = THREE.MathUtils.damp(e.x, e.peekX, 12.5, dt);
-        e.z = THREE.MathUtils.damp(e.z, e.peekZ, 12.5, dt);
-        e.altitude = THREE.MathUtils.damp(e.altitude, e.peekAlt, 12.5, dt);
-        animBob = e.altitude + Math.sin(e.age * 6.5 + e.phase) * 0.08;
+        const speed = e.spot?.behavior === 'doorway_rush' ? 7.2 : 12.5;
+        e.x = THREE.MathUtils.damp(e.x, e.peekX, speed, dt);
+        e.y = THREE.MathUtils.damp(e.y, e.peekY, speed, dt);
+        e.z = THREE.MathUtils.damp(e.z, e.peekZ, speed, dt);
+        animBob =
+          e.spot?.behavior === 'balcony_sign'
+            ? Math.sin(e.age * 5.2 + e.phase) * 0.14
+            : Math.sin(e.age * 6.8 + e.phase) * 0.08;
 
         const close =
-          Math.hypot(e.x - e.peekX, e.z - e.peekZ) < 0.35 &&
-          Math.abs(e.altitude - e.peekAlt) < 0.35;
+          Math.hypot(e.x - e.peekX, e.y - e.peekY, e.z - e.peekZ) < 0.42;
 
         if (!e.peekFired) {
           if (e.windupTimer > 0) {
@@ -1597,10 +1909,10 @@ export class BunkerBattleEngine {
                 this.fireEnemyProjectile(e);
               }
               e.peekFired = true;
-              e.peekHoldTimer = 0.48; // clear counter-attack window
+              e.peekHoldTimer = 0.62; // satisfying readable arcade counter-shot window!
             }
-          } else if (close || e.peekElapsed > 0.34) {
-            e.windupTimer = 0.28; // glowing telegraph warning
+          } else if (close || e.peekElapsed > 0.45) {
+            e.windupTimer = 0.28;
           }
         } else {
           e.peekHoldTimer -= dt;
@@ -1611,50 +1923,57 @@ export class BunkerBattleEngine {
       } else if (e.state === 'peek_return') {
         const cover = e.coverId !== null ? this.covers[e.coverId] : null;
         if (!cover || cover.destroyed) {
-          e.state = 'exposed';
+          e.state = e.y > 0.35 ? 'falling_stun' : 'exposed';
           e.canHide = false;
         } else {
-          e.x = THREE.MathUtils.damp(e.x, e.homeX, 11.5, dt);
-          e.z = THREE.MathUtils.damp(e.z, e.homeZ, 11.5, dt);
-          e.altitude = THREE.MathUtils.damp(e.altitude, 0, 11.5, dt);
-          animBob = e.altitude;
-          if (
-            Math.hypot(e.x - e.homeX, e.z - e.homeZ) < 0.28 &&
-            e.altitude < 0.22
-          ) {
+          e.x = THREE.MathUtils.damp(e.x, e.homeX, 9.5, dt);
+          e.y = THREE.MathUtils.damp(e.y, e.homeY, 9.5, dt);
+          e.z = THREE.MathUtils.damp(e.z, e.homeZ, 9.5, dt);
+          if (Math.hypot(e.x - e.homeX, e.y - e.homeY, e.z - e.homeZ) < 0.36) {
             e.state = 'hiding';
             e.peekTimer = 1.2 + Math.random() * 1.6;
           }
         }
+      } else if (e.state === 'falling_stun') {
+        // Tumbling flip from shattered 2F window / balcony / roof down to courtyard earth!
+        e.velY -= 24.5 * dt;
+        e.y += e.velY * dt;
+        e.z = THREE.MathUtils.damp(e.z, Math.max(e.z, -2.5), 3.0, dt);
+        e.bundle.body.rotation.z += e.spinZ * dt;
+        if (e.y <= 0) {
+          e.y = 0;
+          e.velY = 0;
+          e.bundle.body.rotation.z = 0;
+          e.state = 'stunned';
+          e.stunTimer = 0.6;
+          _v1.set(e.x, 0.25, e.z);
+          this.spawnBurst(_v1, 7, 'stone', 4.2);
+        }
       } else if (e.state === 'stunned') {
-        // 0.6s stagger right after its cover shatters!
         e.stunTimer -= dt;
-        e.altitude = THREE.MathUtils.damp(e.altitude, 0, 10, dt);
-        animBob = e.altitude;
+        e.y = THREE.MathUtils.damp(e.y, 0, 10, dt);
         e.bundle.body.rotation.z = Math.sin(e.age * 34) * 0.24;
         if (e.stunTimer <= 0) {
           e.state = 'exposed';
-          e.exposedAttackTimer = 1.6 + Math.random() * 1.6;
+          e.exposedAttackTimer = 1.4 + Math.random() * 1.6;
         }
       } else {
-        // 'exposed': permanently unable to hide; weaves around open zone (NEVER reaches bottom line!)
+        // 'exposed': permanently out in the open courtyard/alley (never crosses hero rail!)
         const targetX = THREE.MathUtils.clamp(
-          e.homeX + Math.sin(e.age * 1.45 + e.phase) * 2.15,
-          -11.2,
-          11.2,
+          e.homeX + Math.sin(e.age * 1.5 + e.phase) * 2.8,
+          -10.8,
+          11.4,
         );
         const targetZ = THREE.MathUtils.clamp(
-          e.homeZ + Math.cos(e.age * 1.1 + e.phase) * 0.9,
-          -22,
-          -3.2,
+          e.homeZ + Math.cos(e.age * 1.15 + e.phase) * 1.2,
+          -11.5,
+          1.4,
         );
-        e.x = THREE.MathUtils.damp(e.x, targetX, 3.8, dt);
-        e.z = THREE.MathUtils.damp(e.z, targetZ, 3.8, dt);
-        const flyHover = e.isWinged ? 1.4 + Math.sin(e.age * 2.6 + e.phase) * 0.42 : 0;
-        e.altitude = THREE.MathUtils.damp(e.altitude, flyHover, 5, dt);
-        animBob =
-          e.altitude +
-          (e.isWinged ? 0 : Math.abs(Math.sin(e.age * 6.8 + e.phase)) * 0.14);
+        e.x = THREE.MathUtils.damp(e.x, targetX, 4.0, dt);
+        e.z = THREE.MathUtils.damp(e.z, targetZ, 4.0, dt);
+        const flyHover = e.isWinged ? 2.6 + Math.sin(e.age * 2.8 + e.phase) * 0.65 : 0;
+        e.y = THREE.MathUtils.damp(e.y, flyHover, 5.2, dt);
+        animBob = e.isWinged ? 0 : Math.abs(Math.sin(e.age * 7.4 + e.phase)) * 0.16;
 
         if (e.windupTimer > 0) {
           e.windupTimer -= dt;
@@ -1663,7 +1982,7 @@ export class BunkerBattleEngine {
               this.fireEnemyProjectile(e);
             }
             e.exposedAttackTimer =
-              Math.max(1.9, 3.5 - this.stage.id * 0.14) + Math.random() * 1.5;
+              Math.max(1.85, 3.35 - this.stage.id * 0.14) + Math.random() * 1.5;
           }
         } else {
           e.exposedAttackTimer -= dt;
@@ -1673,26 +1992,28 @@ export class BunkerBattleEngine {
         }
       }
 
-      // Apply world position, body hover/crouch, wings, arms, halo & shadow
+      // Apply transform, limb animation & subtle shadow
       e.bundle.group.position.set(e.x, 0, e.z);
-      e.bundle.body.position.y = animBob;
-      const baseScale = e.bundle.body.scale.x;
-      e.bundle.body.scale.y = baseScale * crouchScaleY;
+      e.bundle.body.position.y = e.y + animBob;
+      e.bundle.body.scale.y = e.baseScale * crouchScaleY;
 
-      if (e.state !== 'stunned') {
+      if (e.state !== 'stunned' && e.state !== 'falling_stun') {
+        const signLean =
+          e.spot?.behavior === 'balcony_sign' && e.state === 'peek_out' ? 0.34 : 0;
         e.bundle.body.rotation.z =
+          signLean +
           Math.sin(e.age * (e.isBoss ? 2.1 : 5.4) + e.phase) *
-          (e.isBoss ? 0.04 : 0.065);
+            (e.isBoss ? 0.04 : 0.065);
       }
 
       if (e.bundle.leftArm && e.bundle.rightArm) {
-        const swing = Math.sin(e.age * (e.isBoss ? 4.0 : 7.2) + e.phase) * 0.3;
+        const swing = Math.sin(e.age * (e.isBoss ? 4.0 : 7.5) + e.phase) * 0.32;
         e.bundle.leftArm.rotation.x = swing;
         e.bundle.rightArm.rotation.x = -swing;
       }
       if (e.bundle.leftWing && e.bundle.rightWing) {
-        const speed = animBob > 0.4 ? 11.5 : 5.2;
-        const amp = animBob > 0.4 ? 0.54 : 0.22;
+        const speed = e.y > 0.4 ? 12.0 : 5.5;
+        const amp = e.y > 0.4 ? 0.56 : 0.22;
         const flap = Math.sin(e.age * speed + e.phase) * amp;
         e.bundle.leftWing.rotation.z = flap;
         e.bundle.rightWing.rotation.z = -flap;
@@ -1701,13 +2022,17 @@ export class BunkerBattleEngine {
         e.bundle.halo.rotation.z += dt * (e.isBoss ? 1.4 : 2.2);
       }
 
-      // Soften contact shadow when elevated
-      const altFactor = THREE.MathUtils.clamp(animBob / 7.5, 0, 1);
-      e.bundle.shadow.scale.setScalar(1 - altFactor * 0.42);
-      (e.bundle.shadow.material as THREE.MeshBasicMaterial).opacity =
-        (e.isBoss ? 0.72 : 0.5) * (1 - altFactor * 0.65);
+      // Soften/hide contact shadow when elevated inside upper building windows
+      const isElevated = e.y > 0.35;
+      e.bundle.shadow.visible = !hideHpBar && !isElevated;
+      if (e.bundle.shadow.visible) {
+        const altFactor = THREE.MathUtils.clamp(animBob / 4.0, 0, 1);
+        e.bundle.shadow.scale.setScalar(1 - altFactor * 0.35);
+        (e.bundle.shadow.material as THREE.MeshBasicMaterial).opacity =
+          (e.isBoss ? 0.68 : 0.48) * (1 - altFactor * 0.5);
+      }
 
-      // Update emissive state (hit flash / stun flash / 0.28s telegraph windup)
+      // Emissive state: hit flash / stun gold / 0.28s firing windup
       if (e.flashTimer > 0) {
         e.flashTimer = Math.max(0, e.flashTimer - dt);
         const f = e.flashTimer / 0.13;
@@ -1715,7 +2040,7 @@ export class BunkerBattleEngine {
           mat.emissive.setHex(e.isBoss ? 0xffc86b : 0xfff0c4);
           mat.emissiveIntensity = f * 1.35;
         }
-      } else if (e.state === 'stunned') {
+      } else if (e.state === 'stunned' || e.state === 'falling_stun') {
         const pulse = 0.45 + Math.abs(Math.sin(e.age * 24)) * 0.65;
         for (const mat of e.bundle.flashMaterials) {
           mat.emissive.setHex(0xffe07a);
@@ -1727,7 +2052,7 @@ export class BunkerBattleEngine {
           mat.emissive.setHex(
             this.stage.themeId === 'ghost_ferry' ? 0x4ef7b7 : 0xff442b,
           );
-          mat.emissiveIntensity = 0.3 + w * 0.9;
+          mat.emissiveIntensity = 0.32 + w * 0.95;
         }
       } else {
         for (const mat of e.bundle.flashMaterials) {
@@ -1735,15 +2060,20 @@ export class BunkerBattleEngine {
         }
       }
 
-      // Always-visible vivid crimson/black enemy HP bar synced to live height
-      e.bundle.hpBarBg.position.y = e.bundle.hpBarBaseY + animBob;
+      // Always-visible vivid crimson/black enemy HP bar whenever visible!
+      e.bundle.hpBarBg.visible = !hideHpBar;
+      e.bundle.hpBarBg.position.y = e.y + animBob + e.bundle.hpBarBaseY * e.baseScale;
       e.bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
     }
   }
 
   private fireEnemyProjectile(enemy: ActiveBunkerEnemy): void {
     const sy = this.getEnemyCenterY(enemy);
-    const origin = new THREE.Vector3(enemy.x, sy, enemy.z + (enemy.isBoss ? 1.3 : 0.6));
+    const origin = new THREE.Vector3(
+      enemy.x,
+      sy,
+      enemy.z + (enemy.isBoss ? 1.3 : 0.72),
+    );
     const orbColor =
       this.stage.themeId === 'ghost_ferry'
         ? 0x3ef7b5
@@ -1755,7 +2085,7 @@ export class BunkerBattleEngine {
 
     const speed = enemy.isBoss
       ? 15.8
-      : Math.min(18.5, 11.8 + this.stage.id * 0.68);
+      : Math.min(18.0, 11.4 + this.stage.id * 0.62);
     const targetOffsets = enemy.isBoss ? [-3.4, 0, 3.4] : [0];
 
     for (const offsetX of targetOffsets) {
@@ -1783,7 +2113,7 @@ export class BunkerBattleEngine {
       });
     }
 
-    this.spawnBurst(origin, enemy.isBoss ? 8 : 4, 'boss', 3.6);
+    this.spawnBurst(origin, enemy.isBoss ? 8 : 4, 'boss', 3.4);
     soundEngine.playEnemyShoot(enemy.isBoss);
   }
 
@@ -1873,11 +2203,11 @@ export class BunkerBattleEngine {
       // Gentle magnetic homing only toward visible locked targets
       if (p.targetId !== null) {
         const tgt = this.enemies.find((en) => en.id === p.targetId);
-        if (tgt && tgt.state !== 'hiding' && tgt.z < p.pos.z + 2) {
+        if (tgt && !this.isConcealedInsideStructure(tgt) && tgt.z < p.pos.z + 2) {
           _v1.set(tgt.x, this.getEnemyCenterY(tgt), tgt.z);
           _v2.subVectors(_v1, p.pos).normalize();
           const speed = p.vel.length();
-          p.vel.lerp(_v2.multiplyScalar(speed), Math.min(1, dt * 8.0));
+          p.vel.lerp(_v2.multiplyScalar(speed), Math.min(1, dt * 8.5));
           p.vel.setLength(speed);
         }
       }
@@ -1891,7 +2221,6 @@ export class BunkerBattleEngine {
         p.postHitTimer += dt;
       }
 
-      // Gather segment hits against both intact covers and enemies sorted front-to-back
       type HitCandidate =
         | { kind: 'cover'; t: number; cover: ActiveCover }
         | { kind: 'enemy'; t: number; enemy: ActiveBunkerEnemy };
@@ -1899,16 +2228,17 @@ export class BunkerBattleEngine {
 
       for (const c of this.covers) {
         if (c.destroyed || p.hitCoverIds.has(c.id)) continue;
-        const pad = 0.14;
+        const s = c.spec;
+        const pad = 0.08;
         const t = segmentIntersectsAabb(
           p.prevPos,
           p.pos,
-          c.x - c.bundle.halfWidth - pad,
-          c.x + c.bundle.halfWidth + pad,
-          0,
-          c.bundle.height + pad,
-          c.z - c.bundle.halfDepth - pad,
-          c.z + c.bundle.halfDepth + pad,
+          s.x - s.halfWidth - pad,
+          s.x + s.halfWidth + pad,
+          s.y,
+          s.y + s.height + pad,
+          s.z - s.halfDepth - pad,
+          s.z + s.halfDepth + pad,
         );
         if (t !== null) {
           hits.push({ kind: 'cover', t, cover: c });
@@ -1916,13 +2246,18 @@ export class BunkerBattleEngine {
       }
 
       for (const e of this.enemies) {
-        if (p.hitEnemyIds.has(e.id)) continue;
+        if (p.hitEnemyIds.has(e.id) || this.isConcealedInsideStructure(e)) continue;
         const ey = this.getEnemyCenterY(e);
         _v4.set(e.x, ey, e.z);
-        const rad = e.bundle.hitRadius * 0.78 + p.extraHitRadius;
+        const rad = e.bundle.hitRadius * e.baseScale * 0.82 + p.extraHitRadius;
         const info = pointToSegmentInfo(_v4, p.prevPos, p.pos);
         if (info.distSq <= rad * rad) {
-          hits.push({ kind: 'enemy', t: info.t, enemy: e });
+          // Slight priority boost so peeking window/balcony demons are cleanly shootable!
+          const priorityT =
+            e.state === 'peek_out' || e.state === 'peek_return'
+              ? Math.max(0, info.t - 0.14)
+              : info.t;
+          hits.push({ kind: 'enemy', t: priorityT, enemy: e });
         }
       }
 
@@ -1932,10 +2267,23 @@ export class BunkerBattleEngine {
       for (const h of hits) {
         if (h.kind === 'cover') {
           if (h.cover.destroyed) continue;
+          // If this projectile also hits a peeking enemy framed inside this exact cover's window, hit the enemy instead!
+          const windowHit = hits.find(
+            (x) =>
+              x.kind === 'enemy' &&
+              !p.hitEnemyIds.has(x.enemy.id) &&
+              x.enemy.coverId === h.cover.id &&
+              this.isEnemyInsideOpening(x.enemy, h.cover),
+          );
+          if (windowHit && windowHit.kind === 'enemy') {
+            continue;
+          }
+
           p.hitCoverIds.add(h.cover.id);
           _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
           this.damageCover(h.cover, _hitPt.clone(), p.damage);
-          // Straight cover absorbs the bolt; wide Lv.3–5 blades can still graze peeking enemies around the edge
+
+          // Wide Lv.3–5 sword qi blades can graze exposed/peeking enemies near the cover edge
           if (p.canSweepMultiple) {
             for (const extra of hits) {
               if (
@@ -1943,12 +2291,16 @@ export class BunkerBattleEngine {
                 !p.hitEnemyIds.has(extra.enemy.id) &&
                 extra.enemy.state !== 'hiding' &&
                 p.hitEnemyIds.size < p.maxSweepHits &&
-                Math.abs(extra.enemy.z - h.cover.z) <= 3.2
+                Math.abs(extra.enemy.z - h.cover.spec.z) <= 3.2
               ) {
                 const idx = this.enemies.findIndex((en) => en.id === extra.enemy.id);
                 if (idx !== -1) {
                   p.hitEnemyIds.add(extra.enemy.id);
-                  _v4.set(extra.enemy.x, this.getEnemyCenterY(extra.enemy), extra.enemy.z);
+                  _v4.set(
+                    extra.enemy.x,
+                    this.getEnemyCenterY(extra.enemy),
+                    extra.enemy.z,
+                  );
                   this.damageEnemy(idx, _v4.clone(), p.damage, p.isFury);
                 }
               }
@@ -1957,13 +2309,14 @@ export class BunkerBattleEngine {
           shouldRemove = true;
           break;
         } else {
-          // If enemy is hiding right behind an intact cover, verify shot isn't passing straight through that cover
+          // If enemy is hiding right behind an intact foreground prop, block narrow shots
           if (h.enemy.state === 'hiding' && h.enemy.coverId !== null) {
             const c = this.covers[h.enemy.coverId];
             if (c && !c.destroyed) {
               _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
-              const shieldedX = Math.abs(_hitPt.x - c.x) <= c.bundle.halfWidth * 0.92;
-              const shieldedY = _hitPt.y <= c.bundle.height * 0.96;
+              const shieldedX = Math.abs(_hitPt.x - c.spec.x) <= c.spec.halfWidth * 0.92;
+              const shieldedY =
+                _hitPt.y >= c.spec.y && _hitPt.y <= c.spec.y + c.spec.height * 0.96;
               if (shieldedX && shieldedY && !p.canSweepMultiple) {
                 continue;
               }
@@ -1986,7 +2339,7 @@ export class BunkerBattleEngine {
         shouldRemove ||
         (p.hitEnemyIds.size > 0 && p.postHitTimer >= 0.085) ||
         p.age > 1.35 ||
-        p.pos.z < -42
+        p.pos.z < -36
       ) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
@@ -2002,7 +2355,7 @@ export class BunkerBattleEngine {
     _proj.copy(worldPos).project(this.camera);
     if (_proj.z < -1 || _proj.z > 1) return;
     const jitterX =
-      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 30 : 0;
+      kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 28 : 0;
     const jitterY =
       kind === 'dmg' || kind === 'crit' ? (Math.random() - 0.5) * 14 : 0;
     const screenX = ((_proj.x + 1) * 0.5) * this.width + jitterX;
@@ -2021,36 +2374,30 @@ export class BunkerBattleEngine {
     e.hp = Math.max(0, e.hp - damage);
     e.flashTimer = 0.13;
 
-    _v2.set(hitPos.x, hitPos.y + (e.isBoss ? 2.0 : 0.8), hitPos.z);
+    _v2.set(hitPos.x, hitPos.y + (e.isBoss ? 2.0 : 0.78), hitPos.z);
     this.emitFloatingTextAtWorld(_v2, `-${damage}`, isFury ? 'crit' : 'dmg');
 
     const killed = e.hp <= 0;
     soundEngine.playHit(killed, e.isBoss);
 
-    this.spawnBurst(
-      hitPos,
-      killed ? (e.isBoss ? 34 : 12) : 6,
-      'brightGold',
-      killed ? 9.2 : 5.8,
-    );
-    this.spawnBurst(
-      hitPos,
-      killed ? (e.isBoss ? 26 : 10) : 3,
-      'ink',
-      killed ? 8.0 : 4.8,
-    );
+    if (killed) {
+      this.spawnFireballExplosion(hitPos, e.isBoss ? 1.85 : 0.72);
+    } else {
+      this.spawnBurst(hitPos, 6, 'brightGold', 5.8);
+      this.spawnBurst(hitPos, 3, 'ink', 4.6);
+    }
     this.spawnShockRing(
       hitPos,
-      killed ? (e.isBoss ? 7.8 : 3.0) : 1.7,
-      killed ? 0xe8bc52 : isFury ? 0xffe07a : this.loadout.weapon.qiEdgeColor,
+      killed ? (e.isBoss ? 7.8 : 3.2) : 1.7,
+      killed ? 0xff9438 : isFury ? 0xffe07a : this.loadout.weapon.qiEdgeColor,
     );
 
     if (killed) {
       const killX = e.x;
+      const killY = Math.max(0, e.y);
       const killZ = e.z;
-      const killAlt = Math.max(0, e.bundle.body.position.y);
       const wasBoss = e.isBoss;
-      this.shakeIntensity = Math.max(this.shakeIntensity, wasBoss ? 0.65 : 0.14);
+      this.shakeIntensity = Math.max(this.shakeIntensity, wasBoss ? 0.65 : 0.16);
       this.removeEnemyAt(enemyIndex);
       this.killedCount += 1;
 
@@ -2063,9 +2410,9 @@ export class BunkerBattleEngine {
       this.spawnSpiritStones(
         killX,
         killZ,
-        wasBoss ? 20 : Math.min(10, drop.particleCount),
+        wasBoss ? 20 : Math.min(9, drop.particleCount),
         wasBoss,
-        killAlt,
+        killY,
       );
 
       this.emitHud();
@@ -2084,6 +2431,48 @@ export class BunkerBattleEngine {
     }
   }
 
+  private removeEnemyAt(index: number): void {
+    const e = this.enemies[index];
+    if (!e) return;
+    this.releaseEnemySlot(e);
+    this.scene.remove(e.bundle.group);
+    e.bundle.flashMaterials.forEach((m) => m.dispose());
+    this.enemies.splice(index, 1);
+    if (this.lockedEnemyId === e.id) {
+      this.lockedEnemyId = null;
+    }
+  }
+
+  private checkStageClear(): void {
+    if (this.ended || this.hp <= 0) return;
+    if (this.killedCount >= BUNKER_TOTAL_ENEMIES && this.enemies.length === 0) {
+      this.ended = true;
+      this.isFiring = false;
+      this.spaceFiring = false;
+      this.swordsman.body.visible = true;
+
+      for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+        this.disposeEnemyProjectileAt(i);
+      }
+
+      this.stoneSoundCount = 0;
+      this.stoneSoundCooldown = 0;
+      for (let i = 0; i < this.spiritStones.length; i++) {
+        const s = this.spiritStones[i];
+        s.vacuuming = true;
+        s.vacuumDelay = 0.08 + (i % 14) * 0.045;
+        s.vacuumSpeed = 20;
+      }
+
+      this.callbacks.onStageClear({
+        killed: this.killedCount,
+        total: BUNKER_TOTAL_ENEMIES,
+        stonesEarned: this.stonesEarned,
+        expEarned: this.expEarned,
+      });
+    }
+  }
+
   private spawnSpiritStones(
     x: number,
     z: number,
@@ -2091,27 +2480,28 @@ export class BunkerBattleEngine {
     isBoss: boolean,
     altitudeOffset = 0,
   ): void {
-    const cap = this.isSoftwareGl ? 90 : 185;
-    const baseY = altitudeOffset + (isBoss ? 2.0 : 1.0);
+    const cap = this.isSoftwareGl ? 85 : 175;
+    const baseY = altitudeOffset + (isBoss ? 2.0 : 1.1);
+    const outZ = z < -3.8 ? -3.0 : z; // arc drops out in front of windows onto courtyard street!
     for (let i = 0; i < count; i++) {
       if (this.spiritStones.length >= cap) break;
       const mesh = createSpiritStoneMesh(i + this.killedCount);
-      const scale = isBoss ? 1.2 + Math.random() * 0.45 : 0.78 + Math.random() * 0.34;
+      const scale = isBoss ? 1.2 + Math.random() * 0.42 : 0.78 + Math.random() * 0.32;
       mesh.scale.setScalar(scale);
       const pos = new THREE.Vector3(
-        x + (Math.random() - 0.5) * 0.6,
+        x + (Math.random() - 0.5) * 0.65,
         baseY,
-        z + (Math.random() - 0.5) * 0.6,
+        outZ + (Math.random() - 0.5) * 0.5,
       );
       mesh.position.copy(pos);
       this.scene.add(mesh);
 
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.55;
-      const spd = (isBoss ? 5.2 : 2.6) + Math.random() * (isBoss ? 4.2 : 2.5);
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = (isBoss ? 4.8 : 2.3) + Math.random() * 2.4;
       const vel = new THREE.Vector3(
         Math.cos(ang) * spd,
-        4.4 + Math.random() * (isBoss ? 4.8 : 2.9),
-        Math.sin(ang) * spd * 0.85,
+        4.2 + Math.random() * 2.8,
+        Math.abs(Math.sin(ang)) * spd * 0.9 + (z < -3.8 ? 1.8 : 0),
       );
       this.spiritStones.push({
         mesh,
@@ -2169,17 +2559,16 @@ export class BunkerBattleEngine {
       }
 
       if (!s.grounded) {
-        s.vel.y -= 16.5 * dt;
+        s.vel.y -= 17.0 * dt;
         s.pos.addScaledVector(s.vel, dt);
-        s.pos.x = THREE.MathUtils.clamp(s.pos.x, -14.2, 14.2);
-        s.pos.z = THREE.MathUtils.clamp(s.pos.z, -28, PLAYER_Z + 1);
-        const floorY = 0.24;
-        if (s.pos.y <= floorY) {
-          s.pos.y = floorY;
-          if (s.bounces < 1 && Math.abs(s.vel.y) > 2.2) {
-            s.vel.y = Math.abs(s.vel.y) * 0.36;
-            s.vel.x *= 0.48;
-            s.vel.z *= 0.48;
+        s.pos.x = THREE.MathUtils.clamp(s.pos.x, -13.5, 13.5);
+        s.pos.z = THREE.MathUtils.clamp(s.pos.z, -14, PLAYER_Z + 0.5);
+        if (s.pos.y <= 0.24) {
+          s.pos.y = 0.24;
+          if (s.bounces < 2 && Math.abs(s.vel.y) > 1.8) {
+            s.vel.y = -s.vel.y * 0.42;
+            s.vel.x *= 0.65;
+            s.vel.z *= 0.65;
             s.bounces += 1;
           } else {
             s.grounded = true;
@@ -2187,54 +2576,49 @@ export class BunkerBattleEngine {
           }
         }
         s.mesh.position.copy(s.pos);
-        s.mesh.rotation.y += dt * 5.2;
+        s.mesh.rotation.y += dt * 8;
+        s.mesh.rotation.x += dt * 5;
       } else {
-        s.mesh.position.set(
-          s.pos.x,
-          0.28 + Math.sin(this.elapsed * 3.6 + s.phase) * 0.09,
-          s.pos.z,
-        );
-        s.mesh.rotation.y += dt * 2.8;
+        s.mesh.position.y = 0.28 + Math.sin(this.elapsed * 4.2 + s.phase) * 0.08;
+        s.mesh.rotation.y += dt * 2.6;
       }
     }
   }
 
-  private removeEnemyAt(index: number): void {
-    const e = this.enemies[index];
-    this.releaseEnemySlot(e);
-    this.scene.remove(e.bundle.group);
-    e.bundle.flashMaterials.forEach((m) => m.dispose());
-    this.enemies.splice(index, 1);
-    if (this.lockedEnemyId === e.id) {
-      this.lockedEnemyId = null;
-    }
-  }
-
-  private checkStageClear(): void {
-    if (this.ended) return;
-    if (this.killedCount >= BUNKER_TOTAL_ENEMIES && this.enemies.length === 0 && this.hp > 0) {
-      for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
-        this.spawnBurst(this.enemyProjectiles[i].pos, 4, 'brightGold', 3.5);
-        this.disposeEnemyProjectileAt(i);
-      }
-
-      // Vacuum all dropped spirit stones into hero during 2.0s「斬妖成功」seal hold
-      this.stoneSoundCount = 0;
-      this.stoneSoundCooldown = 0.06;
-      this.spiritStones.forEach((s, idx) => {
-        s.vacuuming = true;
-        s.vacuumDelay = (idx % 12) * 0.025 + Math.random() * 0.14;
-        s.vacuumSpeed = 22 + Math.random() * 12;
-      });
-
-      this.swordsman.body.visible = true;
-      this.ended = true;
-      this.isFiring = false;
-      this.callbacks.onStageClear({
-        killed: this.killedCount,
-        total: BUNKER_TOTAL_ENEMIES,
-        stonesEarned: this.stonesEarned,
-        expEarned: this.expEarned,
+  /** Punchy retro-arcade ink-and-flame explosion puff (evokes reference doorway fireball!). */
+  private spawnFireballExplosion(center: THREE.Vector3, scale: number): void {
+    const cap = this.isSoftwareGl ? 120 : 280;
+    const count = Math.round((this.isSoftwareGl ? 5 : 9) * scale);
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= cap) break;
+      const isCore = i < Math.ceil(count * 0.35);
+      const isSmoke = i >= Math.ceil(count * 0.72);
+      const mat = isCore
+        ? this.particleMats.brightGold
+        : isSmoke
+          ? this.particleMats.smoke
+          : this.particleMats.flame;
+      const m = new THREE.Mesh(this.puffGeo, mat);
+      m.position.set(
+        center.x + (Math.random() - 0.5) * 1.1 * scale,
+        center.y + (Math.random() - 0.3) * 1.2 * scale,
+        center.z + (Math.random() - 0.5) * 0.6 * scale,
+      );
+      const startScale = (0.65 + Math.random() * 0.7) * scale;
+      m.scale.setScalar(startScale);
+      this.scene.add(m);
+      this.particles.push({
+        mesh: m,
+        vel: new THREE.Vector3(
+          (Math.random() - 0.5) * 2.8 * scale,
+          (2.2 + Math.random() * 3.8) * scale,
+          (Math.random() - 0.3) * 1.8 * scale,
+        ),
+        age: 0,
+        life: 0.28 + Math.random() * 0.26,
+        startScale,
+        growTo: startScale * (isSmoke ? 1.85 : 1.45),
+        gravity: -1.8, // warm rising plume!
       });
     }
   }
@@ -2242,48 +2626,46 @@ export class BunkerBattleEngine {
   private spawnBurst(
     pos: THREE.Vector3,
     count: number,
-    kind: 'ink' | 'stone' | 'gold' | 'brightGold' | 'emerald' | 'boss',
+    kind: ParticleKind,
     speed: number,
+    usePlanks = false,
   ): void {
-    const actualCount = this.isSoftwareGl ? Math.max(3, Math.ceil(count * 0.55)) : count;
-    const mat =
-      kind === 'ink'
-        ? this.inkMat
-        : kind === 'stone'
-          ? this.stoneMat
-          : kind === 'gold'
-            ? this.goldSparkMat
-            : kind === 'emerald'
-              ? this.emeraldSparkMat
-              : kind === 'boss'
-                ? this.bossSparkMat
-                : this.brightGoldMat;
-
-    for (let i = 0; i < actualCount; i++) {
-      if (this.particles.length > 210) break;
-      const m = new THREE.Mesh(this.particleGeo, mat);
+    const cap = this.isSoftwareGl ? 120 : 280;
+    const actual = this.isSoftwareGl ? Math.max(2, Math.round(count * 0.58)) : count;
+    const mat = this.particleMats[kind];
+    for (let i = 0; i < actual; i++) {
+      if (this.particles.length >= cap) break;
+      const geo = usePlanks && i % 2 === 0 ? this.plankGeo : this.particleGeo;
+      const m = new THREE.Mesh(geo, mat);
       m.position.copy(pos);
       const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.3) * Math.PI;
+      const phi = (Math.random() - 0.25) * Math.PI;
       const spd = speed * (0.45 + Math.random() * 0.85);
       const vel = new THREE.Vector3(
         Math.cos(theta) * Math.cos(phi) * spd,
-        Math.abs(Math.sin(phi)) * spd + 1.4,
+        Math.abs(Math.sin(phi)) * spd + 1.8,
         Math.sin(theta) * Math.cos(phi) * spd,
       );
       const startScale =
-        kind === 'stone' || kind === 'ink'
-          ? 1.1 + Math.random() * 1.15
-          : 0.72 + Math.random() * 0.75;
+        kind === 'wood' || kind === 'stone' || kind === 'tile'
+          ? 0.95 + Math.random() * 1.15
+          : 0.72 + Math.random() * 0.72;
       m.scale.setScalar(startScale);
       this.scene.add(m);
       this.particles.push({
         mesh: m,
         vel,
         age: 0,
-        life: 0.34 + Math.random() * 0.28,
+        life: 0.36 + Math.random() * 0.32,
         startScale,
-        gravity: kind === 'stone' ? 14.0 : kind === 'ink' ? 9.5 : 4.2,
+        gravity:
+          kind === 'stone' || kind === 'tile'
+            ? 16.0
+            : kind === 'wood' || kind === 'foliage'
+              ? 12.5
+              : kind === 'ink'
+                ? 9.0
+                : 4.0,
       });
     }
   }
@@ -2319,10 +2701,18 @@ export class BunkerBattleEngine {
       }
       pt.vel.y -= pt.gravity * dt;
       pt.mesh.position.addScaledVector(pt.vel, dt);
-      pt.mesh.rotation.x += dt * 5;
-      pt.mesh.rotation.y += dt * 4;
-      const rem = 1 - pt.age / pt.life;
-      pt.mesh.scale.setScalar(pt.startScale * rem);
+      pt.mesh.rotation.x += dt * 6;
+      pt.mesh.rotation.y += dt * 5;
+      const p = pt.age / pt.life;
+      if (pt.growTo !== undefined) {
+        const s =
+          p < 0.35
+            ? pt.startScale + (pt.growTo - pt.startScale) * (p / 0.35)
+            : pt.growTo * (1 - (p - 0.35) / 0.65);
+        pt.mesh.scale.setScalar(Math.max(0.01, s));
+      } else {
+        pt.mesh.scale.setScalar(pt.startScale * (1 - p));
+      }
     }
 
     for (let i = this.shockRings.length - 1; i >= 0; i--) {
@@ -2340,14 +2730,14 @@ export class BunkerBattleEngine {
     }
   }
 
-  /** Strictly static panoramic camera (zero horizontal follow on playerX). */
+  /** Strictly static low eye-level gallery camera (zero horizontal tracking on playerX!). */
   private updateStaticCamera(dt: number): void {
     this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 12, dt);
     const sx =
       this.shakeIntensity > 0.002 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
     const sy =
       this.shakeIntensity > 0.002
-        ? (Math.random() - 0.5) * this.shakeIntensity * 0.7
+        ? (Math.random() - 0.5) * this.shakeIntensity * 0.72
         : 0;
     this.camera.position.set(
       STATIC_CAM_POS.x + sx,
@@ -2453,36 +2843,32 @@ export class BunkerBattleEngine {
       this.handleContextLostBound,
     );
 
-    this.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.geometry && !mesh.geometry.userData?.shared) {
-          mesh.geometry.dispose();
-        }
-        if (Array.isArray(mesh.material)) {
-          mesh.material.forEach((m) => {
-            if (!m.userData?.shared) m.dispose();
-          });
-        } else if (mesh.material && !mesh.material.userData?.shared) {
-          mesh.material.dispose();
-        }
-      }
-    });
+    for (const c of this.covers) {
+      disposeCoverBundle(c.bundle);
+    }
+    this.covers = [];
+
+    for (const e of this.enemies) {
+      e.bundle.flashMaterials.forEach((m) => m.dispose());
+    }
+    this.enemies = [];
+
+    for (const r of this.shockRings) {
+      (r.mesh.material as THREE.Material).dispose();
+    }
+    this.shockRings = [];
 
     this.particleGeo.dispose();
+    this.plankGeo.dispose();
+    this.puffGeo.dispose();
     this.ringGeo.dispose();
-    this.inkMat.dispose();
-    this.stoneMat.dispose();
-    this.goldSparkMat.dispose();
-    this.brightGoldMat.dispose();
-    this.emeraldSparkMat.dispose();
-    this.bossSparkMat.dispose();
-    this.swordsman.disposeTextures();
+    Object.values(this.particleMats).forEach((m) => m.dispose());
+
     this.textures.dispose();
+    this.galleryTex.dispose();
     this.envTex?.dispose();
     this.renderer.dispose();
-
-    if (this.renderer.domElement.parentNode === this.container) {
+    if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
   }
