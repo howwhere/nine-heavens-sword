@@ -204,7 +204,7 @@
 - **30 怪四方切入波次（`[TUNABLE]`）**：每關固定 **30 名妖魔**（`剩餘妖魔 X / 30`）；`t = 0s` 立即生成 5 名，之後每 `5.0 秒` 再生成 5 名（共 6 波，同屏上限 30 隻；第 9 關第 6 波先出 4 名小怪，待前 29 名全滅後於中央降臨第 30 名「九天魔尊」）。妖魔自上方高空、左側或右側邊界切入戰場奔向掩體後方，不逼近底部防線。
 - **6 座可破壞界域掩體（`[LOCKED]`）**：
   - 造型：人界（水墨巨岩／古剎斷碑）、靈界（幽冥石燈／荒原圖騰柱）、仙界（仙宮玉欄／雷紋古鼎）；每座後方設 5 個錯位潛伏點（共 30 格不重疊）。
-  - 耐久條與破壞：頭頂石灰色底 `#9E9A90`、暗金色條 `#D8B86A`（附 4 等分刻度）；受擊浮現紅色扣血數字與石屑水墨粒子；`≤ 50%` 浮現焦墨裂痕、`≤ 25%` 深裂微顫、`0%` 碎裂消失，令後方所有妖魔暈眩 `0.6 秒` 且本場永久無法再躲藏（`canHide = false`）。
+  - 耐久條與破壞：頭頂石灰色底 `#9E9A90`、暗金色條 `#D8B86A`；**預設採「受打擊次數」模式（可於秘境選單自由設定 `1～99` 次，預設 `5` 次，附 `3 / 5 / 8 / 12 / 20 擊` 快捷鈕，亦可切換回動態血量 `1.2×` 模式）**。受打擊次數模式下每發劍氣扣 `1` 次、2～12 次時耐久條顯示對應等分刻度、受擊浮現 `-1 (剩/總)` 與石屑水墨粒子；`≤ 50%` 浮現焦墨裂痕、`≤ 25%`（或 `≥ 3` 擊僅剩最後 `1` 擊）深裂微顫、`0` 時碎裂消失，令後方所有妖魔暈眩 `0.6 秒` 且本場永久無法再躲藏（`canHide = false`）。
   - 躲藏－探頭 AI：妖魔潛伏於掩體後方時，直線劍氣會優先命中前方掩體（高階寬刃劍氣可於邊緣擦傷探頭目標）；每 `1.2 ~ 2.8 秒` 自上方／左／右探頭、`0.28 秒` 發光前搖後發射縮小版妖氣彈再縮回。
 - **動態裸裝數值公式（`[LOCKED]`，開戰瞬間依 `hpPoints` / `spiritPoints` 計算，不含裝備加成）**：
   - `playerUnarmoredMaxHp = 100 + hpPoints × 40`
@@ -212,7 +212,7 @@
   - `enemyAtk = Number((playerUnarmoredMaxHp / 5).toFixed(1))`（受擊仍正常套用裝甲減傷）
   - `hitsToKill = Math.min(6, 3 + Math.floor((stage - 1) / 2))`（1–2 關 `3`、3–4 關 `4`、5–6 關 `5`、7–9 關 `6`）
   - `enemyHp = Math.round(playerBaseAtk × hitsToKill)`
-  - `coverHp = Math.round(enemyHp × 1.2)`
+  - `coverDurability`：預設依玩家設定之 `bunkerCoverHits`（`1～99` 次，預設 `5` 次）；切換為動態血量模式時為 `Math.round(enemyHp × 1.2)`
   - **第 9 關 Boss「九天魔尊」**：血量等於第 1～8 關（各 30 隻）＋第 9 關前 29 隻＝ **269 隻普通妖魔總血量**（`1224 × playerBaseAtk`，0 靈力點時為 `30,600`）；攻擊力 `Number((enemyAtk × 1.5).toFixed(1))`；擊殺固定獲 `1000` 經驗。
 
 ---
@@ -246,7 +246,7 @@
 
 ### 8.2 存檔系統（`SaveManager` v2）與跨裝置引繼 `[LOCKED]`
 - **鍵值**：`three_realms_sword_progress_v2`（首次載入自動相容遷移舊版 `three_realms_sword_progress_v1`），並抽離 `SaveStorageAdapter` 介面預留未來雲端資料庫擴充。
-- **欄位**：`unlockedStage`、`clearedStages`、`bunkerUnlockedStage`（預設 `1`）、`bunkerClearedStages`（預設 `[]`）、`totalSlain`、`level`、`exp`、`statPoints`、`hpPoints`、`spiritPoints`、`spiritStones`、`ownedWeapons`、`ownedArmors`、`equippedWeapon`、`equippedArmor`、`potions`、`selectedHealPotion`、`updatedAt`。
+- **欄位**：`unlockedStage`、`clearedStages`、`bunkerUnlockedStage`（預設 `1`）、`bunkerClearedStages`（預設 `[]`）、`bunkerCoverMode`（預設 `'hits'`）、`bunkerCoverHits`（預設 `5`，範圍 `1..99`）、`totalSlain`、`level`、`exp`、`statPoints`、`hpPoints`、`spiritPoints`、`spiritStones`、`ownedWeapons`、`ownedArmors`、`equippedWeapon`、`equippedArmor`、`potions`、`selectedHealPotion`、`updatedAt`。
 - **NG+「重頭再戰」**：各模式全破後點擊「重頭再戰」**僅重置該模式關卡進度**（登塔重置 `unlockedStage`/`clearedStages`；秘境重置 `bunkerUnlockedStage`/`bunkerClearedStages`），完整保留修為、屬性、靈石、裝備與丹藥。
 - **獨立「徹底洗髓」**：位於《三界九天圖》介面，須通過**頁面內嵌古卷二次確認彈窗**（禁用 `window.confirm`）方才清空全部存檔。
 - **跨裝置「引魂玉簡碼」**：可於地圖、秘境選單與洞府開啟，匯出 `SJYJ2:<fnv1a校驗碼>:<base64>`（同步包含秘境進度並向下相容舊碼）支援一鍵複製（含 `file://` 相容降級），匯入時即時校驗並淨化資料。

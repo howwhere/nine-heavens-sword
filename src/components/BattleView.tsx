@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react';
 import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
   BUNKER_COVER_COUNT,
+  BUNKER_COVER_DEFAULT_HITS,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
   FURY_BUFF_DURATION,
@@ -11,6 +12,7 @@ import {
   getBunkerEnemyAttack,
   getBunkerEnemyHp,
   getStageBossHp,
+  type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
 } from '../data/rpg';
@@ -44,6 +46,8 @@ interface BattleViewProps {
   loadout: BattlePlayerLoadout;
   hpPoints?: number;
   spiritPoints?: number;
+  bunkerCoverMode?: BunkerCoverMode;
+  bunkerCoverHits?: number;
   playerLevel: number;
   levelUpNotice: LevelUpNotice | null;
   isMuted: boolean;
@@ -75,6 +79,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   loadout,
   hpPoints = 0,
   spiritPoints = 0,
+  bunkerCoverMode = 'hits',
+  bunkerCoverHits = BUNKER_COVER_DEFAULT_HITS,
   playerLevel,
   levelUpNotice,
   isMuted,
@@ -112,8 +118,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
   const loadoutRef = useRef(loadout);
   loadoutRef.current = loadout;
-  const statPtsRef = useRef({ hpPoints, spiritPoints });
-  statPtsRef.current = { hpPoints, spiritPoints };
+  const statPtsRef = useRef({
+    hpPoints,
+    spiritPoints,
+    bunkerCoverMode,
+    bunkerCoverHits,
+  });
+  statPtsRef.current = {
+    hpPoints,
+    spiritPoints,
+    bunkerCoverMode,
+    bunkerCoverHits,
+  };
 
   const initialTotal = isBunker ? BUNKER_TOTAL_ENEMIES : stage.totalEnemies;
   const initialBossMaxHp = isBunker
@@ -151,7 +167,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
           coversTotal: BUNKER_COVER_COUNT,
           enemyHp: getBunkerEnemyHp(stage.id, spiritPoints),
           enemyAtk: getBunkerEnemyAttack(hpPoints),
-          coverHp: getBunkerCoverHp(stage.id, spiritPoints),
+          coverHp:
+            bunkerCoverMode === 'hits'
+              ? bunkerCoverHits
+              : getBunkerCoverHp(stage.id, spiritPoints),
+          coverMode: bunkerCoverMode,
+          coverHits: bunkerCoverHits,
         }
       : null,
   );
@@ -420,6 +441,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
       ? new BunkerBattleEngine(mount, stage, snapLoadout, engineCallbacks, {
           hpPoints: snapStats.hpPoints,
           spiritPoints: snapStats.spiritPoints,
+          coverMode: snapStats.bunkerCoverMode,
+          coverHits: snapStats.bunkerCoverHits,
           onBunkerMeta: (meta) => setBunkerMeta(meta),
         })
       : new BattleEngine(mount, stage, snapLoadout, engineCallbacks);
@@ -582,6 +605,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 ? `（${bunkerMeta.nextWaveSec}s 後增援）`
                 : '（全波次進場）'}
               　·　掩體 {bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
+              {bunkerMeta.coverMode === 'hits'
+                ? `（每座 ${bunkerMeta.coverHits} 擊）`
+                : ''}
             </div>
           )}
 

@@ -1,7 +1,11 @@
 import {
   ARMORS,
+  BUNKER_COVER_DEFAULT_HITS,
+  BUNKER_COVER_MAX_HITS,
+  BUNKER_COVER_MIN_HITS,
   WEAPONS,
   type ArmorId,
+  type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
   type WeaponId,
@@ -17,6 +21,8 @@ export interface SaveData {
   clearedStages: number[];
   bunkerUnlockedStage: number; // 1..9（秘境伏魔模式）
   bunkerClearedStages: number[];
+  bunkerCoverMode: BunkerCoverMode; // 'hits' 受打擊次數 | 'hp' 動態血量
+  bunkerCoverHits: number; // 1..99（受打擊次數模式每座掩體耐打次數）
   totalSlain: number;
   level: number;
   exp: number;
@@ -82,6 +88,8 @@ export function createDefaultSave(): SaveData {
     clearedStages: [],
     bunkerUnlockedStage: 1,
     bunkerClearedStages: [],
+    bunkerCoverMode: 'hits',
+    bunkerCoverHits: BUNKER_COVER_DEFAULT_HITS,
     totalSlain: 0,
     level: 1,
     exp: 0,
@@ -130,6 +138,15 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     }
   }
 
+  const bunkerCoverMode: BunkerCoverMode =
+    obj.bunkerCoverMode === 'hp' ? 'hp' : 'hits';
+  const bunkerCoverHits = clampInt(
+    obj.bunkerCoverHits,
+    BUNKER_COVER_MIN_HITS,
+    BUNKER_COVER_MAX_HITS,
+    BUNKER_COVER_DEFAULT_HITS,
+  );
+
   const ownedWeaponsSet = new Set<WeaponId>(['qingfeng']);
   if (Array.isArray(obj.ownedWeapons)) {
     for (const id of obj.ownedWeapons) {
@@ -172,6 +189,8 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     clearedStages: Array.from(clearedSet).sort((a, b) => a - b),
     bunkerUnlockedStage,
     bunkerClearedStages: Array.from(bunkerClearedSet).sort((a, b) => a - b),
+    bunkerCoverMode,
+    bunkerCoverHits,
     totalSlain: clampInt(obj.totalSlain, 0, 99_999_999, 0),
     level: clampInt(obj.level, 1, 999, 1),
     exp: clampInt(obj.exp, 0, 99_999_999, 0),

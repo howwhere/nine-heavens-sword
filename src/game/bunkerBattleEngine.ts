@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { StageConfig } from '../data/stages';
 import {
+  BUNKER_COVER_DEFAULT_HITS,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
   BUNKER_WAVE_INTERVAL,
   BUNKER_WAVE_SIZE,
   FURY_BUFF_DURATION,
   QI_WIDTH_SPECS,
+  clampBunkerCoverHits,
   computeReducedDamage,
   getBunkerBossAttack,
   getBunkerBossHp,
@@ -17,6 +19,7 @@ import {
   getPotionDef,
   rollEnemyExp,
   rollEnemyStoneDrop,
+  type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
 } from '../data/rpg';
@@ -82,11 +85,15 @@ export interface BunkerHudMeta {
   enemyHp: number;
   enemyAtk: number;
   coverHp: number;
+  coverMode: BunkerCoverMode;
+  coverHits: number;
 }
 
 export interface BunkerBattleOptions {
   hpPoints: number;
   spiritPoints: number;
+  coverMode?: BunkerCoverMode;
+  coverHits?: number;
   onBunkerMeta?: (meta: BunkerHudMeta) => void;
 }
 
@@ -350,6 +357,8 @@ export class BunkerBattleEngine {
   // Dynamic unarmored baseline scaling computed at battle start
   private readonly stageEnemyHp: number;
   private readonly stageEnemyAtk: number;
+  private readonly coverMode: BunkerCoverMode;
+  private readonly stageCoverHits: number;
   private readonly stageCoverHp: number;
   private readonly stageBossHp: number;
   private readonly stageBossAtk: number;
@@ -470,7 +479,14 @@ export class BunkerBattleEngine {
     // Compute strict dynamic unarmored formulas at battle launch
     this.stageEnemyHp = getBunkerEnemyHp(stage.id, options.spiritPoints);
     this.stageEnemyAtk = getBunkerEnemyAttack(options.hpPoints);
-    this.stageCoverHp = getBunkerCoverHp(stage.id, options.spiritPoints);
+    this.coverMode = options.coverMode === 'hp' ? 'hp' : 'hits';
+    this.stageCoverHits = clampBunkerCoverHits(
+      options.coverHits ?? BUNKER_COVER_DEFAULT_HITS,
+    );
+    this.stageCoverHp =
+      this.coverMode === 'hits'
+        ? this.stageCoverHits
+        : getBunkerCoverHp(stage.id, options.spiritPoints);
     this.stageBossHp = getBunkerBossHp(options.spiritPoints);
     this.stageBossAtk = getBunkerBossAttack(options.hpPoints);
     this.normalTotal = stage.hasBoss
@@ -623,8 +639,9 @@ export class BunkerBattleEngine {
   }
 
   private initCovers(): void {
+    const barSegments = this.coverMode === 'hits' ? this.stageCoverHits : 4;
     this.covers = COVER_LAYOUT.map((pos, idx) => {
-      const bundle = createCoverMesh(this.stage, idx, this.textures);
+      const bundle = createCoverMesh(this.stage, idx, this.textures, barSegments);
       bundle.group.position.set(pos.x, 0, pos.z);
       bundle.hpBarBg.quaternion.copy(this.camera.quaternion);
       this.scene.add(bundle.group);
@@ -1347,12 +1364,15 @@ export class BunkerBattleEngine {
     for (const c of this.covers) {
       if (c.destroyed) continue;
       const ratio = c.hp / Math.max(1, c.maxHp);
+      const isCritical =
+        ratio <= 0.25 ||
+        (this.coverMode === 'hits' && c.maxHp >= 3 && c.hp === 1);
 
-      // Update crack overlays (50% charred ink cracks -> 25% severe fractures)
-      c.bundle.crackStage1.visible = ratio <= 0.5;
-      c.bundle.crackStage2.visible = ratio <= 0.25;
+      // Update crack overlays (50% charred ink cracks -> 25% / final-hit severe fractures)
+      c.bundle.crackStage1.visible = ratio <= 0.5 || isCritical;
+      c.bundle.crackStage2.visible = isCritical;
 
-      // Hit recoil shake + continuous micro-tremor at <= 25% durability
+      // Hit recoil shake + continuous micro-tremor when critical
       let sx = 0;
       let sz = 0;
       if (c.hitShakeTimer > 0) {
@@ -1360,7 +1380,7 @@ export class BunkerBattleEngine {
         const amp = (c.hitShakeTimer / 0.14) * 0.16;
         sx += (Math.random() - 0.5) * amp;
         sz += (Math.random() - 0.5) * amp;
-      } else if (ratio <= 0.25) {
+      } else if (isCritical) {
         sx += Math.sin(this.elapsed * 46 + c.id * 1.7) * 0.045;
       }
       c.bundle.body.position.set(sx, 0, sz);
@@ -1386,13 +1406,20 @@ export class BunkerBattleEngine {
 
   private damageCover(cover: ActiveCover, hitPos: THREE.Vector3, damage: number): void {
     if (cover.destroyed) return;
-    cover.hp = Math.max(0, cover.hp - damage);
+    const loss = this.coverMode === 'hits' ? 1 : damage;
+    cover.hp = Math.max(0, cover.hp - loss);
     cover.flashTimer = 0.11;
     cover.hitShakeTimer = 0.14;
 
-    // Floating red damage number over the cover
+    // Floating red feedback over the cover (hit count in 'hits' mode, damage in 'hp' mode)
     _v2.set(hitPos.x, Math.max(hitPos.y + 0.55, cover.bundle.height * 0.72), hitPos.z);
-    this.emitFloatingTextAtWorld(_v2, `-${damage}`, 'dmg');
+    const label =
+      this.coverMode === 'hits'
+        ? cover.hp <= 0
+          ? '碎裂！'
+          : `-1 (${cover.hp}/${cover.maxHp})`
+        : `-${damage}`;
+    this.emitFloatingTextAtWorld(_v2, label, 'dmg');
 
     const ratio = Math.max(0, Math.min(1, cover.hp / Math.max(1, cover.maxHp)));
     const fullW = cover.bundle.hpBarInnerWidth;
@@ -2401,6 +2428,8 @@ export class BunkerBattleEngine {
       enemyHp: this.stageEnemyHp,
       enemyAtk: this.stageEnemyAtk,
       coverHp: this.stageCoverHp,
+      coverMode: this.coverMode,
+      coverHits: this.stageCoverHits,
     });
   }
 

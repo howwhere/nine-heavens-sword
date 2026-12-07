@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STAGES, type GameMode, type GameState } from './data/stages';
 import {
   applyExpGain,
+  clampBunkerCoverHits,
   computeDerivedStats,
   getArmorDef,
   getPotionDef,
   getWeaponDef,
   type ArmorId,
+  type BunkerCoverMode,
   type HealPotionId,
   type PotionId,
   type WeaponId,
@@ -358,6 +360,21 @@ export default function App() {
     setSelectedBunkerStage(1);
   }, [cancelClearTimer]);
 
+  const handleChangeBunkerCoverMode = useCallback((mode: BunkerCoverMode) => {
+    setSaveData((prev) =>
+      prev.bunkerCoverMode === mode ? prev : { ...prev, bunkerCoverMode: mode },
+    );
+  }, []);
+
+  const handleChangeBunkerCoverHits = useCallback((hits: number) => {
+    const clamped = clampBunkerCoverHits(hits);
+    setSaveData((prev) =>
+      prev.bunkerCoverHits === clamped
+        ? prev
+        : { ...prev, bunkerCoverHits: clamped },
+    );
+  }, []);
+
   /** 獨立「徹底洗髓」：清空全部存檔回到 Lv.1 初始狀態 */
   const handleHardReset = useCallback(() => {
     cancelClearTimer();
@@ -508,6 +525,8 @@ export default function App() {
           onOpenTransfer={() => setTransferOpen(true)}
           onReturnTowerMap={handleReturnMap}
           onResetBunkerStages={handleResetBunkerStages}
+          onChangeCoverMode={handleChangeBunkerCoverMode}
+          onChangeCoverHits={handleChangeBunkerCoverHits}
         />
       )}
 
@@ -552,6 +571,8 @@ export default function App() {
           loadout={battleLoadout}
           hpPoints={saveData.hpPoints}
           spiritPoints={saveData.spiritPoints}
+          bunkerCoverMode={saveData.bunkerCoverMode}
+          bunkerCoverHits={saveData.bunkerCoverHits}
           playerLevel={saveData.level}
           levelUpNotice={levelUpNotice}
           isMuted={isMuted}

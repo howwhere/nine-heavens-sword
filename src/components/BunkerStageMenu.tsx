@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Backpack,
   KeyRound,
   Lock,
+  Minus,
+  Plus,
   RotateCcw,
   Shield,
   Swords,
@@ -13,9 +15,13 @@ import {
 import { CHINESE_NUMERALS, STAGES, type RealmName } from '../data/stages';
 import {
   BUNKER_COVER_COUNT,
+  BUNKER_COVER_HIT_PRESETS,
+  BUNKER_COVER_MAX_HITS,
+  BUNKER_COVER_MIN_HITS,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_WAVE_INTERVAL,
   BUNKER_WAVE_SIZE,
+  clampBunkerCoverHits,
   computeDerivedStats,
   getBunkerBossAttack,
   getBunkerBossHp,
@@ -25,6 +31,7 @@ import {
   getBunkerHitsToKill,
   getUnarmoredBaseAttack,
   getUnarmoredMaxHp,
+  type BunkerCoverMode,
 } from '../data/rpg';
 import type { SaveData } from '../game/saveManager';
 
@@ -39,6 +46,8 @@ interface BunkerStageMenuProps {
   onOpenTransfer: () => void;
   onReturnTowerMap: () => void;
   onResetBunkerStages: () => void;
+  onChangeCoverMode: (mode: BunkerCoverMode) => void;
+  onChangeCoverHits: (hits: number) => void;
 }
 
 const COVER_THEME_LABEL: Record<RealmName, string> = {
@@ -58,7 +67,29 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   onOpenTransfer,
   onReturnTowerMap,
   onResetBunkerStages,
+  onChangeCoverMode,
+  onChangeCoverHits,
 }) => {
+  const isHitMode = saveData.bunkerCoverMode === 'hits';
+  const [hitsDraft, setHitsDraft] = useState<string>(
+    String(saveData.bunkerCoverHits),
+  );
+
+  useEffect(() => {
+    setHitsDraft(String(saveData.bunkerCoverHits));
+  }, [saveData.bunkerCoverHits]);
+
+  const commitHitsDraft = () => {
+    const parsed = Number.parseInt(hitsDraft.trim(), 10);
+    if (Number.isNaN(parsed)) {
+      setHitsDraft(String(saveData.bunkerCoverHits));
+      return;
+    }
+    const clamped = clampBunkerCoverHits(parsed);
+    setHitsDraft(String(clamped));
+    onChangeCoverHits(clamped);
+  };
+
   const clearedSet = new Set(saveData.bunkerClearedStages);
   const allCleared = clearedSet.size >= STAGES.length;
 
@@ -198,6 +229,125 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Destructible Cover Durability Config Strip */}
+          <div className="mt-4 pt-3.5 border-t border-[#7b633d]/35 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.14em] text-[#2b2218]">
+                <Shield className="w-3.5 h-3.5 text-[#9a7930]" />
+                <span>掩體耐久設定（6 座）</span>
+              </span>
+              <div className="inline-flex border border-[#7b633d]/75 bg-[#e6d6b5]">
+                <button
+                  type="button"
+                  onClick={() => onChangeCoverMode('hits')}
+                  className={`px-2.5 py-1 text-[11.5px] font-bold tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap ${
+                    isHitMode
+                      ? 'bg-[#A83226] text-[#fbf0d8]'
+                      : 'text-[#4a3d2c] hover:bg-[#dcc89f]'
+                  }`}
+                >
+                  受打擊次數
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeCoverMode('hp')}
+                  className={`px-2.5 py-1 text-[11.5px] font-bold tracking-[0.12em] border-l border-[#7b633d]/60 transition-colors cursor-pointer whitespace-nowrap ${
+                    !isHitMode
+                      ? 'bg-[#231b13] text-[#f4dfaa]'
+                      : 'text-[#4a3d2c] hover:bg-[#dcc89f]'
+                  }`}
+                >
+                  動態血量 1.2×
+                </button>
+              </div>
+            </div>
+
+            {isHitMode ? (
+              <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                <span className="text-[11.5px] text-[#5c4a32] tracking-wider">
+                  每座耐打：
+                </span>
+                <div className="inline-flex items-center border border-[#7b633d]/80 bg-[#fbf3e1]">
+                  <button
+                    type="button"
+                    disabled={saveData.bunkerCoverHits <= BUNKER_COVER_MIN_HITS}
+                    onClick={() =>
+                      onChangeCoverHits(
+                        clampBunkerCoverHits(saveData.bunkerCoverHits - 1),
+                      )
+                    }
+                    className="w-7 h-7 flex items-center justify-center text-[#231b13] hover:bg-[#e8d7b3] disabled:opacity-35 cursor-pointer"
+                    aria-label="減少受打擊次數"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={BUNKER_COVER_MIN_HITS}
+                    max={BUNKER_COVER_MAX_HITS}
+                    step={1}
+                    value={hitsDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setHitsDraft(raw);
+                      const n = Number.parseInt(raw, 10);
+                      if (!Number.isNaN(n) && n >= BUNKER_COVER_MIN_HITS && n <= BUNKER_COVER_MAX_HITS) {
+                        onChangeCoverHits(n);
+                      }
+                    }}
+                    onBlur={commitHitsDraft}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitHitsDraft();
+                        (e.currentTarget as HTMLInputElement).blur();
+                      }
+                    }}
+                    aria-label="每座掩體受打擊次數"
+                    className="w-12 h-7 text-center text-sm font-black text-[#1E1B18] bg-transparent border-x border-[#7b633d]/45 focus:outline-none focus:bg-[#fffaf0]"
+                  />
+                  <button
+                    type="button"
+                    disabled={saveData.bunkerCoverHits >= BUNKER_COVER_MAX_HITS}
+                    onClick={() =>
+                      onChangeCoverHits(
+                        clampBunkerCoverHits(saveData.bunkerCoverHits + 1),
+                      )
+                    }
+                    className="w-7 h-7 flex items-center justify-center text-[#231b13] hover:bg-[#e8d7b3] disabled:opacity-35 cursor-pointer"
+                    aria-label="增加受打擊次數"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <span className="text-[11.5px] font-bold text-[#3f3324]">次</span>
+
+                <div className="flex items-center gap-1 ml-0.5">
+                  {BUNKER_COVER_HIT_PRESETS.map((preset) => {
+                    const active = saveData.bunkerCoverHits === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => onChangeCoverHits(preset)}
+                        className={`px-2 py-1 text-[11px] font-bold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#231b13] text-[#f4d78b] border-[#231b13]'
+                            : 'bg-[#efe2c6] text-[#4c3e2b] border-[#8e744b]/60 hover:border-[#231b13]'
+                        }`}
+                      >
+                        {preset}擊
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-[#5c4a32] tracking-wide">
+                依各關普通妖魔血量 × 1.2 動態計算（高攻擊飛劍可更快破陣）
+              </div>
+            )}
+          </div>
         </section>
 
         {/* 9-Stage Grid (3 Realms × 3 Stages) */}
@@ -303,11 +453,13 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        掩體耐久（1.2×）
+                        {isHitMode ? '掩體耐久（固定次數）' : '掩體耐久（1.2×）'}
                       </span>
                       <span className="font-semibold flex items-center gap-1">
                         <Shield className="w-3 h-3 text-[#9a7930]" />
-                        {coverHp.toLocaleString()}
+                        {isHitMode
+                          ? `${saveData.bunkerCoverHits} 次打擊`
+                          : coverHp.toLocaleString()}
                       </span>
                     </div>
                     {st.hasBoss ? (

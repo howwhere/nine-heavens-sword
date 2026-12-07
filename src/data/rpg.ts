@@ -507,6 +507,20 @@ export const BUNKER_TOTAL_WAVES = 6;
 export const BUNKER_COVER_COUNT = 6;
 export const BUNKER_SLOTS_PER_COVER = 5;
 
+export type BunkerCoverMode = 'hits' | 'hp';
+export const BUNKER_COVER_MIN_HITS = 1;
+export const BUNKER_COVER_MAX_HITS = 99;
+export const BUNKER_COVER_DEFAULT_HITS = 5;
+export const BUNKER_COVER_HIT_PRESETS = [3, 5, 8, 12, 20] as const;
+
+export function clampBunkerCoverHits(value: number): number {
+  if (!Number.isFinite(value)) return BUNKER_COVER_DEFAULT_HITS;
+  return Math.max(
+    BUNKER_COVER_MIN_HITS,
+    Math.min(BUNKER_COVER_MAX_HITS, Math.round(value)),
+  );
+}
+
 /** 裸裝最大氣血：100 + hpStatPoints * 40（不計裝甲加成） */
 export function getUnarmoredMaxHp(hpStatPoints: number): number {
   const pts = Math.max(0, Math.floor(hpStatPoints));

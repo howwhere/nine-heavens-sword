@@ -44,6 +44,7 @@ export function createCoverMesh(
   stage: StageConfig,
   slotIndex: number,
   textures: BattleTextureSet,
+  barSegments = 4,
 ): CoverMeshBundle {
   const group = new THREE.Group();
   const body = new THREE.Group();
@@ -481,16 +482,21 @@ export function createCoverMesh(
   hpBarFill.renderOrder = 20;
   hpBarBg.add(hpBarFill);
 
-  // Clean 4-segment dark divider ticks (25% / 50% / 75% thresholds match crack stages!)
-  const tickMat = new THREE.MeshBasicMaterial({
-    color: 0x241f1a,
-    depthTest: false,
-  });
-  for (let t = 1; t < 4; t++) {
-    const tick = new THREE.Mesh(new THREE.PlaneGeometry(0.032, innerH), tickMat);
-    tick.position.set(-innerW * 0.5 + (t / 4) * innerW, 0, 0.015);
-    tick.renderOrder = 21;
-    hpBarBg.add(tick);
+  // Divider ticks: exact hit blocks for 2..12 hits, none for 1 hit, 4-segment (25/50/75%) otherwise
+  const clampedSegs =
+    barSegments <= 1 ? 1 : barSegments <= 12 ? Math.round(barSegments) : 4;
+  if (clampedSegs > 1) {
+    const tickMat = new THREE.MeshBasicMaterial({
+      color: 0x241f1a,
+      depthTest: false,
+    });
+    const tickW = clampedSegs >= 10 ? 0.024 : 0.032;
+    for (let t = 1; t < clampedSegs; t++) {
+      const tick = new THREE.Mesh(new THREE.PlaneGeometry(tickW, innerH), tickMat);
+      tick.position.set(-innerW * 0.5 + (t / clampedSegs) * innerW, 0, 0.015);
+      tick.renderOrder = 21;
+      hpBarBg.add(tick);
+    }
   }
 
   return {
