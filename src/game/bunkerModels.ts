@@ -125,7 +125,9 @@ export interface CoverMeshBundle {
   group: THREE.Group;
   body: THREE.Group;
   cardMesh: THREE.Mesh;
-  cardMat: THREE.MeshBasicMaterial;
+  cardMat: THREE.MeshStandardMaterial;
+  contactShadow: THREE.Mesh | null;
+  contactShadowMat: THREE.MeshBasicMaterial | null;
   clipPlane: THREE.Plane;
   cardTexture: THREE.CanvasTexture;
   cardCanvas: HTMLCanvasElement;
@@ -133,7 +135,7 @@ export interface CoverMeshBundle {
   baseCanvas: HTMLCanvasElement;
   rubbleGroup: THREE.Group;
   swayParts: Array<{ obj: THREE.Object3D; phase: number; amp: number }>;
-  flashMaterials: THREE.MeshBasicMaterial[];
+  flashMaterials: THREE.MeshStandardMaterial[];
   ownedMaterials: THREE.Material[];
   ownedGeometries: THREE.BufferGeometry[];
   tier: BunkerCoverTier;
@@ -147,6 +149,8 @@ export interface CoverMeshBundle {
   flipX: boolean;
   isTreasure: boolean;
   treasureTone: 'gold' | 'jade';
+  isSmallBounceProp: boolean;
+  boxDepth: number;
   halfWidth: number;
   halfDepth: number;
   height: number;
@@ -158,6 +162,9 @@ export interface CoverMeshBundle {
 export interface BunkerGalleryTextures {
   courtyardRoad: THREE.CanvasTexture;
   dustCloud: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
+  sideWoodTex: THREE.CanvasTexture;
+  sideStoneTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -448,7 +455,88 @@ function createDustCloudTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Pre-warm all 7 cutout ink textures when entering bunker mode. */
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.5);
+  ctx.scale(1, h / w);
+  const r = w * 0.48;
+  const grad = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
+  grad.addColorStop(0, 'rgba(14, 11, 8, 0.82)');
+  grad.addColorStop(0.42, 'rgba(16, 13, 10, 0.52)');
+  grad.addColorStop(0.75, 'rgba(20, 16, 12, 0.18)');
+  grad.addColorStop(1, 'rgba(20, 16, 12, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
+function createInkSideTexture(kind: 'wood' | 'stone'): THREE.CanvasTexture {
+  const w = 64;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  if (kind === 'wood') {
+    ctx.fillStyle = '#533925';
+    ctx.fillRect(0, 0, w, h);
+    for (let x = 2; x < w; x += 6) {
+      ctx.fillStyle = x % 12 === 2 ? 'rgba(34, 22, 14, 0.42)' : 'rgba(92, 65, 42, 0.35)';
+      ctx.fillRect(x, 0, 2, h);
+    }
+    ctx.fillStyle = 'rgba(28, 18, 11, 0.48)';
+    for (let y = 20; y < h; y += 32) {
+      ctx.fillRect(0, y, w, 2);
+    }
+  } else {
+    ctx.fillStyle = '#525754';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(34, 38, 37, 0.42)';
+    for (let y = 16; y < h; y += 24) {
+      ctx.fillRect(0, y, w, 2);
+    }
+    for (let i = 0; i < 28; i++) {
+      const sx = (i * 23) % (w - 4);
+      const sy = (i * 37) % (h - 4);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(30, 33, 32, 0.35)' : 'rgba(105, 110, 106, 0.25)';
+      ctx.fillRect(sx, sy, 4, 3);
+    }
+  }
+
+  const grad = ctx.createLinearGradient(0, h, 0, 0);
+  grad.addColorStop(0, 'rgba(16, 13, 10, 0.34)');
+  grad.addColorStop(0.28, 'rgba(16, 13, 10, 0.08)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
+/** Pre-warm all 7 cutout ink textures + shared 2.5D shadows/side textures when entering bunker mode. */
 export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryTextures {
   const c = document.createElement('canvas');
   c.width = 64;
@@ -456,6 +544,9 @@ export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryT
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const dustCloud = createDustCloudTexture();
+  const contactShadow = createContactShadowTexture();
+  const sideWoodTex = createInkSideTexture('wood');
+  const sideStoneTex = createInkSideTexture('stone');
 
   (Object.keys(PROP_ASSET_URLS) as PropAssetKey[]).forEach((k) => {
     void loadCutoutInkTexture(k);
@@ -464,16 +555,29 @@ export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryT
   return {
     courtyardRoad: tex,
     dustCloud,
+    contactShadow,
+    sideWoodTex,
+    sideStoneTex,
     dispose: () => {
       tex.dispose();
       dustCloud.dispose();
+      contactShadow.dispose();
+      sideWoodTex.dispose();
+      sideStoneTex.dispose();
     },
   };
 }
 
+interface BlockCanvasAoOptions {
+  bottomAoOpacity: number;
+  bottomAoStart: number;
+  bottomAoEnd: number;
+  topEaveShadow: boolean;
+}
+
 /**
  * 將去背後的原始 Canvas 依據 `uvRect` 獨立裁切並繪製到該區塊專屬的 `384×384` Canvas 上，
- * 同時可調整背景層建築亮度（0.88）拉開前後景深。
+ * 同時疊加底部 `15%` 暗部遮蔽漸層與屋簷下方牆面柔和暗影，拉開前後立體層次與接地重量感。
  */
 function renderUvSliceIntoBlockCanvas(
   target: HTMLCanvasElement,
@@ -482,6 +586,7 @@ function renderUvSliceIntoBlockCanvas(
   uv: UvRect,
   brightness: number,
   flipX = false,
+  aoOptions?: BlockCanvasAoOptions,
 ): void {
   const w = target.width;
   const h = target.height;
@@ -502,6 +607,37 @@ function renderUvSliceIntoBlockCanvas(
   }
   ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, w, h);
   ctx.restore();
+
+  if (aoOptions && (aoOptions.bottomAoOpacity > 0 || aoOptions.topEaveShadow)) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+
+    if (aoOptions.bottomAoOpacity > 0) {
+      const y0 = Math.round(h * aoOptions.bottomAoStart);
+      const y1 = Math.round(h * aoOptions.bottomAoEnd);
+      const aoGrad = ctx.createLinearGradient(0, y1, 0, y0);
+      aoGrad.addColorStop(0, `rgba(22, 18, 14, ${aoOptions.bottomAoOpacity.toFixed(2)})`);
+      aoGrad.addColorStop(
+        0.52,
+        `rgba(22, 18, 14, ${(aoOptions.bottomAoOpacity * 0.42).toFixed(2)})`,
+      );
+      aoGrad.addColorStop(1, 'rgba(22, 18, 14, 0)');
+      ctx.fillStyle = aoGrad;
+      ctx.fillRect(0, y0, w, Math.max(1, y1 - y0));
+    }
+
+    if (aoOptions.topEaveShadow) {
+      const eaveH = Math.round(h * 0.18);
+      const eaveGrad = ctx.createLinearGradient(0, 0, 0, eaveH);
+      eaveGrad.addColorStop(0, 'rgba(18, 13, 9, 0.46)');
+      eaveGrad.addColorStop(0.5, 'rgba(18, 13, 9, 0.2)');
+      eaveGrad.addColorStop(1, 'rgba(18, 13, 9, 0)');
+      ctx.fillStyle = eaveGrad;
+      ctx.fillRect(0, 0, w, eaveH);
+    }
+
+    ctx.restore();
+  }
 
   // Save pristine base slice for deterministic crack & hole redraws
   const bCtx = baseBackup.getContext('2d')!;
@@ -890,7 +1026,7 @@ function appendStructureBlocks(
         label: '客棧一樓正門',
         x: mx(0),
         y: 0,
-        z: z + 0.08,
+        z: z + 0.04,
         width: 2.95 * scale,
         height: 3.15 * scale,
         halfWidth: 1.4 * scale,
@@ -942,7 +1078,7 @@ function appendStructureBlocks(
         label: '客棧二樓陽台',
         x: mx(0),
         y: 3.0 * scale,
-        z: z + 0.05,
+        z: z + 0.16,
         width: 9.0 * scale,
         height: 2.55 * scale,
         halfWidth: 4.3 * scale,
@@ -956,8 +1092,8 @@ function appendStructureBlocks(
         supportIds: [id1fL, id1fD, id1fR],
         debrisStyle: 'wood',
         spots: [
-          mSpot('window_2f', [-2.05, 3.3, -0.75], [-2.0, 3.42, 0.65], 0.86),
-          mSpot('window_2f', [2.15, 3.3, -0.75], [2.1, 3.42, 0.65], 0.86),
+          mSpot('window_2f', [-2.05, 3.3, -0.75], [-2.0, 3.42, 0.74], 0.86),
+          mSpot('window_2f', [2.15, 3.3, -0.75], [2.1, 3.42, 0.74], 0.86),
         ],
       },
       {
@@ -971,7 +1107,7 @@ function appendStructureBlocks(
         label: '客棧飛簷大屋頂',
         x: mx(0),
         y: 5.42 * scale,
-        z: z + 0.1,
+        z: z + 0.22,
         width: 9.4 * scale,
         height: 3.1 * scale,
         halfWidth: 4.5 * scale,
@@ -982,8 +1118,8 @@ function appendStructureBlocks(
         supportIds: [id2f],
         debrisStyle: 'tile',
         spots: [
-          mSpot('roof_ridge', [-1.75, 5.8, -0.8], [-1.75, 7.45, 0.25], 0.84),
-          mSpot('roof_ridge', [1.75, 5.8, -0.8], [1.75, 7.45, 0.25], 0.84),
+          mSpot('roof_ridge', [-1.75, 5.8, -0.8], [-1.75, 7.45, 0.58], 0.84),
+          mSpot('roof_ridge', [1.75, 5.8, -0.8], [1.75, 7.45, 0.58], 0.84),
         ],
       },
     );
@@ -1050,7 +1186,7 @@ function appendStructureBlocks(
         label: '牌坊橫匾瓦頂',
         x: mx(0),
         y: 2.95 * scale,
-        z: z + 0.05,
+        z: z + 0.18,
         width: 6.9 * scale,
         height: 3.25 * scale,
         halfWidth: 3.35 * scale,
@@ -1060,7 +1196,7 @@ function appendStructureBlocks(
         openings: [],
         supportIds: [idL, idR],
         debrisStyle: 'tile',
-        spots: [mSpot('roof_ridge', [0, 3.8, -0.8], [0, 5.55, 0.4], 0.86)],
+        spots: [mSpot('roof_ridge', [0, 3.8, -0.8], [0, 5.55, 0.54], 0.86)],
       },
     );
     return;
@@ -1106,7 +1242,7 @@ function appendStructureBlocks(
         label: '街邊茶肆瓦頂',
         x: mx(0),
         y: 2.7 * scale,
-        z: z + 0.05,
+        z: z + 0.16,
         width: 6.6 * scale,
         height: 2.75 * scale,
         halfWidth: 3.1 * scale,
@@ -1116,7 +1252,7 @@ function appendStructureBlocks(
         openings: [],
         supportIds: [idShop],
         debrisStyle: 'tile',
-        spots: [mSpot('roof_ridge', [0, 3.2, -0.8], [0, 4.95, 0.3], 0.85)],
+        spots: [mSpot('roof_ridge', [0, 3.2, -0.8], [0, 4.95, 0.48], 0.85)],
       },
     );
     return;
@@ -1503,16 +1639,216 @@ function buildSmokingRubbleGroup(
   return rubble;
 }
 
+interface BoxLayoutConfig {
+  depth: number;
+  coreW: number;
+  coreH: number;
+  offsetX: number;
+  offsetY: number;
+  useSingleBox: boolean;
+  hasEaveSoffit: boolean;
+  shadowW: number;
+  shadowD: number;
+}
+
+function getBoxLayoutConfig(spec: DestructibleSpec): BoxLayoutConfig {
+  const flipSign = spec.flipX ? -1 : 1;
+  switch (spec.kind) {
+    case 'house_1f_door':
+      return {
+        depth: 0.5,
+        coreW: spec.width,
+        coreH: spec.height,
+        offsetX: 0,
+        offsetY: 0,
+        useSingleBox: true,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 1.12,
+        shadowD: 0.62,
+      };
+    case 'house_1f_left':
+      return {
+        depth: 0.5,
+        coreW: spec.width * 0.78,
+        coreH: spec.height * 0.9,
+        offsetX: flipSign * spec.width * 0.09,
+        offsetY: 0,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.98,
+        shadowD: 0.62,
+      };
+    case 'house_1f_right':
+      return {
+        depth: 0.5,
+        coreW: spec.width * 0.78,
+        coreH: spec.height * 0.9,
+        offsetX: -flipSign * spec.width * 0.09,
+        offsetY: 0,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.98,
+        shadowD: 0.62,
+      };
+    case 'house_2f':
+      return {
+        depth: 0.52,
+        coreW: spec.width * 0.56,
+        coreH: spec.height * 0.92,
+        offsetX: 0,
+        offsetY: spec.height * 0.02,
+        useSingleBox: false,
+        hasEaveSoffit: true,
+        shadowW: 0,
+        shadowD: 0,
+      };
+    case 'house_roof':
+      return {
+        depth: 0.55,
+        coreW: spec.width * 0.54,
+        coreH: spec.height * 0.74,
+        offsetX: 0,
+        offsetY: spec.height * 0.02,
+        useSingleBox: false,
+        hasEaveSoffit: true,
+        shadowW: 0,
+        shadowD: 0,
+      };
+    case 'paifang_left':
+    case 'paifang_right':
+      return {
+        depth: 0.36,
+        coreW: spec.width * 0.62,
+        coreH: spec.height * 0.88,
+        offsetX: 0,
+        offsetY: spec.height * 0.02,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.92,
+        shadowD: 0.5,
+      };
+    case 'paifang_lintel':
+      return {
+        depth: 0.48,
+        coreW: spec.width * 0.56,
+        coreH: spec.height * 0.72,
+        offsetX: 0,
+        offsetY: spec.height * 0.04,
+        useSingleBox: false,
+        hasEaveSoffit: true,
+        shadowW: 0,
+        shadowD: 0,
+      };
+    case 'teahouse_shop':
+      return {
+        depth: 0.4,
+        coreW: spec.width * 0.8,
+        coreH: spec.height * 0.88,
+        offsetX: 0,
+        offsetY: spec.height * 0.02,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 1.12,
+        shadowD: 0.56,
+      };
+    case 'teahouse_roof':
+      return {
+        depth: 0.42,
+        coreW: spec.width * 0.56,
+        coreH: spec.height * 0.68,
+        offsetX: 0,
+        offsetY: spec.height * 0.02,
+        useSingleBox: false,
+        hasEaveSoffit: true,
+        shadowW: 0,
+        shadowD: 0,
+      };
+    case 'rock':
+      return {
+        depth: 0.4,
+        coreW: spec.width * 0.64,
+        coreH: spec.height * 0.6,
+        offsetX: 0,
+        offsetY: spec.height * 0.08,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.96,
+        shadowD: 0.52,
+      };
+    case 'barrel':
+      return {
+        depth: 0.3,
+        coreW: spec.width * 0.46,
+        coreH: spec.height * 0.66,
+        offsetX: 0,
+        offsetY: spec.height * 0.14,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.64,
+        shadowD: 0.46,
+      };
+    case 'lantern':
+      return {
+        depth: 0.28,
+        coreW: spec.width * 0.28,
+        coreH: spec.height * 0.68,
+        offsetX: 0,
+        offsetY: spec.height * 0.1,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.58,
+        shadowD: 0.45,
+      };
+    case 'pine_bamboo':
+    default:
+      return {
+        depth: 0.08,
+        coreW: spec.width * 0.24,
+        coreH: spec.height * 0.62,
+        offsetX: 0,
+        offsetY: spec.height * 0.05,
+        useSingleBox: false,
+        hasEaveSoffit: false,
+        shadowW: spec.width * 0.86,
+        shadowD: 0.45,
+      };
+  }
+}
+
+function getBlockAoOptions(spec: DestructibleSpec): BlockCanvasAoOptions {
+  const isCompactBase = spec.assetKey === 'barrel' || spec.assetKey === 'lantern';
+  const bottomAoOpacity =
+    spec.y <= 0.1 ? 0.32 : spec.kind === 'house_2f' ? 0.16 : 0;
+  const topEaveShadow =
+    spec.kind === 'house_1f_left' ||
+    spec.kind === 'house_1f_door' ||
+    spec.kind === 'house_1f_right' ||
+    spec.kind === 'house_2f' ||
+    spec.kind === 'paifang_left' ||
+    spec.kind === 'paifang_right' ||
+    spec.kind === 'teahouse_shop';
+
+  return {
+    bottomAoOpacity,
+    bottomAoStart: isCompactBase ? 0.78 : 0.85,
+    bottomAoEnd: isCompactBase ? 0.92 : 1.0,
+    topEaveShadow,
+  };
+}
+
 /**
- * 為每一個建築切分區塊或道具建立獨立 `384×384` Canvas + `THREE.CanvasTexture`（絕無血條或數字）。
+ * 為每一個建築切分區塊或道具建立 2.5D 立體箱體與獨立 `384×384` CanvasTexture（絕無血條或數字）。
+ * - `+Z` 正面維持透明鏤空洞口，`+X/-X/+Y` 渲染深色水墨木石側面與頂面，`-Z/-Y` 設為不可見以保留遠山透視。
  */
 export function createDestructibleMesh(
   spec: DestructibleSpec,
   _stage: StageConfig,
   maxAnisotropy = 4,
+  galleryTex?: BunkerGalleryTextures,
 ): CoverMeshBundle {
   const ownedMaterials: THREE.Material[] = [];
   const ownedGeometries: THREE.BufferGeometry[] = [];
+  const flashMaterials: THREE.MeshStandardMaterial[] = [];
   const regGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     ownedGeometries.push(g);
     return g;
@@ -1537,11 +1873,11 @@ export function createDestructibleMesh(
   baseCanvas.width = 384;
   baseCanvas.height = 384;
 
-  // 預先繪製幾何骨架佔位直至去背貼圖非同步解析完成（毫秒級完成）
   const tempFallback = document.createElement('canvas');
   paintProceduralFallbackProp(tempFallback, spec.assetKey);
   const brightness = spec.isBackgroundLayer ? 0.88 : 1.0;
   const flipX = Boolean(spec.flipX);
+  const aoOptions = getBlockAoOptions(spec);
   renderUvSliceIntoBlockCanvas(
     cardCanvas,
     baseCanvas,
@@ -1549,6 +1885,7 @@ export function createDestructibleMesh(
     spec.uvRect,
     brightness,
     flipX,
+    aoOptions,
   );
 
   const cardTexture = new THREE.CanvasTexture(cardCanvas);
@@ -1561,37 +1898,153 @@ export function createDestructibleMesh(
   const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   const cardMat = regMat(
-    new THREE.MeshBasicMaterial({
+    new THREE.MeshStandardMaterial({
       map: cardTexture,
       transparent: true,
       alphaTest: 0.08,
       side: THREE.DoubleSide,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
       clippingPlanes: [clipPlane],
     }),
   );
+  flashMaterials.push(cardMat);
 
-  const planeGeo = regGeo(new THREE.PlaneGeometry(spec.width, spec.height));
-  planeGeo.translate(0, spec.height * 0.5, 0);
-  const cardMesh = new THREE.Mesh(planeGeo, cardMat);
-  cardMesh.renderOrder = spec.isBackgroundLayer ? 2 : 5;
-  body.add(cardMesh);
+  const layout = getBoxLayoutConfig(spec);
+  const isWoodSide =
+    spec.debrisStyle === 'wood' || spec.debrisStyle === 'foliage';
+  const sideTex = galleryTex
+    ? isWoodSide
+      ? galleryTex.sideWoodTex
+      : galleryTex.sideStoneTex
+    : null;
+  const sideHex =
+    spec.debrisStyle === 'wood'
+      ? 0x9b7c60
+      : spec.debrisStyle === 'tile'
+        ? 0x767a80
+        : spec.debrisStyle === 'foliage'
+          ? 0x677c5c
+          : 0x8a8f89;
+  const topHex =
+    spec.debrisStyle === 'wood'
+      ? 0xaa8a6d
+      : spec.debrisStyle === 'tile'
+        ? 0x878b91
+        : spec.debrisStyle === 'foliage'
+          ? 0x748a68
+          : 0x9a9f99;
 
-  // Ground contact shadow on floor props (skip for upper 2F/roof layers)
-  if (spec.y <= 0.1) {
-    const shMat = regMat(
+  const sideMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: sideTex,
+      color: sideTex ? sideHex : isWoodSide ? 0x4b3523 : 0x454947,
+      roughness: 0.95,
+      metalness: 0.02,
+      envMapIntensity: 0.22,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+      clippingPlanes: [clipPlane],
+    }),
+  );
+  const topMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: sideTex,
+      color: sideTex ? topHex : isWoodSide ? 0x573f2a : 0x515553,
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.25,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+      clippingPlanes: [clipPlane],
+    }),
+  );
+  flashMaterials.push(sideMat, topMat);
+
+  const hiddenMat = regMat(new THREE.MeshBasicMaterial({ visible: false }));
+  const boxGeo = regGeo(
+    new THREE.BoxGeometry(layout.coreW, layout.coreH, layout.depth),
+  );
+  boxGeo.translate(0, layout.coreH * 0.5, 0);
+
+  let cardMesh: THREE.Mesh;
+  if (layout.useSingleBox) {
+    // BoxGeometry 材質序：[+X, -X, +Y, -Y(隱藏), +Z(正面貼圖), -Z(隱藏)]
+    const boxMesh = new THREE.Mesh(boxGeo, [
+      sideMat,
+      sideMat,
+      topMat,
+      hiddenMat,
+      cardMat,
+      hiddenMat,
+    ]);
+    boxMesh.renderOrder = spec.isBackgroundLayer ? 2 : 5;
+    body.add(boxMesh);
+    cardMesh = boxMesh;
+  } else {
+    // 立體厚實側/頂核心箱體置於正面後方，讓飛簷／圓桶／石燈籠等不規則輪廓維持乾淨去背且絕不突出白邊
+    const coreBox = new THREE.Mesh(boxGeo, [
+      sideMat,
+      sideMat,
+      topMat,
+      hiddenMat,
+      hiddenMat,
+      hiddenMat,
+    ]);
+    coreBox.position.set(layout.offsetX, layout.offsetY, -0.015);
+    coreBox.renderOrder = spec.isBackgroundLayer ? 1 : 4;
+    body.add(coreBox);
+
+    const planeGeo = regGeo(new THREE.PlaneGeometry(spec.width, spec.height));
+    planeGeo.translate(0, spec.height * 0.5, 0);
+    cardMesh = new THREE.Mesh(planeGeo, cardMat);
+    cardMesh.position.z = layout.depth * 0.5;
+    cardMesh.renderOrder = spec.isBackgroundLayer ? 2 : 5;
+    body.add(cardMesh);
+  }
+
+  // 突出屋簷或二樓陽台正下方加上一層柔和軒簷投影
+  if (layout.hasEaveSoffit) {
+    const soffitMat = regMat(
       new THREE.MeshBasicMaterial({
-        color: 0x16120e,
+        color: 0x16110c,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.4,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        clippingPlanes: [clipPlane],
+      }),
+    );
+    const soffitGeo = regGeo(new THREE.PlaneGeometry(spec.width * 0.84, 0.24));
+    const soffit = new THREE.Mesh(soffitGeo, soffitMat);
+    soffit.rotation.x = Math.PI / 2;
+    soffit.position.set(0, 0.02, layout.depth * 0.25);
+    soffit.renderOrder = spec.isBackgroundLayer ? 2 : 5;
+    body.add(soffit);
+  }
+
+  // 底部濃墨接地投影（置於 group 原點地面 y = 0.01，受擊震顫與彈跳時接地影穩固貼地）
+  let contactShadow: THREE.Mesh | null = null;
+  let contactShadowMat: THREE.MeshBasicMaterial | null = null;
+  if (spec.y <= 0.1 && layout.shadowW > 0) {
+    contactShadowMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: galleryTex?.contactShadow ?? null,
+        color: galleryTex?.contactShadow ? 0xffffff : 0x16120e,
+        transparent: true,
+        opacity: 0.74,
         depthWrite: false,
       }),
     );
-    const shGeo = regGeo(new THREE.CircleGeometry(Math.max(0.9, spec.width * 0.46), 16));
-    const sh = new THREE.Mesh(shGeo, shMat);
-    sh.rotation.x = -Math.PI / 2;
-    sh.scale.set(1, 0.36, 1);
-    sh.position.y = 0.02;
-    body.add(sh);
+    const shGeo = regGeo(new THREE.PlaneGeometry(layout.shadowW, layout.shadowD));
+    contactShadow = new THREE.Mesh(shGeo, contactShadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(0, 0.01, 0.04);
+    contactShadow.renderOrder = 1;
+    group.add(contactShadow);
   }
 
   const rubbleGroup = buildSmokingRubbleGroup(spec, regGeo, regMat);
@@ -1599,11 +2052,18 @@ export function createDestructibleMesh(
   rubbleGroup.visible = false;
   group.add(rubbleGroup);
 
+  const isSmallBounceProp =
+    spec.assetKey === 'barrel' ||
+    spec.assetKey === 'lantern' ||
+    spec.assetKey === 'rock';
+
   const bundle: CoverMeshBundle = {
     group,
     body,
     cardMesh,
     cardMat,
+    contactShadow,
+    contactShadowMat,
     clipPlane,
     cardTexture,
     cardCanvas,
@@ -1611,7 +2071,7 @@ export function createDestructibleMesh(
     baseCanvas,
     rubbleGroup,
     swayParts: [],
-    flashMaterials: [cardMat],
+    flashMaterials,
     ownedMaterials,
     ownedGeometries,
     tier: spec.tier,
@@ -1625,6 +2085,8 @@ export function createDestructibleMesh(
     flipX,
     isTreasure: Boolean(spec.isTreasure),
     treasureTone: spec.treasureTone ?? 'gold',
+    isSmallBounceProp,
+    boxDepth: layout.depth,
     halfWidth: spec.halfWidth,
     halfDepth: spec.halfDepth,
     height: spec.height,
@@ -1642,6 +2104,7 @@ export function createDestructibleMesh(
       spec.uvRect,
       brightness,
       flipX,
+      aoOptions,
     );
     // Re-apply all accumulated cracks & holes if player hit this block before load settled
     if (bundle.holes.length > 0 || bundle.cracks.length > 0 || bundle.damageTier > 0) {

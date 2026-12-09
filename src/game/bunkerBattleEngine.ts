@@ -839,7 +839,12 @@ export class BunkerBattleEngine {
     this.coverById.clear();
 
     for (const spec of specs) {
-      const bundle = createDestructibleMesh(spec, this.stage, maxAniso);
+      const bundle = createDestructibleMesh(
+        spec,
+        this.stage,
+        maxAniso,
+        this.galleryTex,
+      );
       bundle.group.position.set(spec.x, spec.y, spec.z);
       this.scene.add(bundle.group);
       const scaledMax = getScaledCoverDurability(baseVal, spec.tier);
@@ -2166,6 +2171,12 @@ export class BunkerBattleEngine {
         c.bundle.body.rotation.z =
           (c.id % 2 === 0 ? 1 : -1) * p * 0.11 +
           Math.sin(t * 42 + c.id) * 0.035 * (1 - p);
+        c.bundle.body.rotation.x = 0;
+
+        if (c.bundle.contactShadow && c.bundle.contactShadowMat) {
+          c.bundle.contactShadow.scale.setScalar(1 - p * 0.45);
+          c.bundle.contactShadowMat.opacity = 0.74 * (1 - p * 0.5);
+        }
 
         if (c.collapseDustRemaining > 0) {
           const rate = c.collapseDustTotal / (COVER_COLLAPSE_DURATION * 0.85);
@@ -2197,6 +2208,10 @@ export class BunkerBattleEngine {
           c.collapsing = false;
           c.bundle.body.visible = false;
           c.bundle.rubbleGroup.visible = true;
+          if (c.bundle.contactShadow && c.bundle.contactShadowMat) {
+            c.bundle.contactShadow.scale.setScalar(0.55);
+            c.bundle.contactShadowMat.opacity = 0.37;
+          }
           c.rubbleTimer = 1.6;
         }
         continue;
@@ -2223,6 +2238,10 @@ export class BunkerBattleEngine {
           const p = 1 - Math.max(0, c.fadeTimer / 0.28);
           c.bundle.rubbleGroup.position.y = -c.spec.y - p * 0.35;
           c.bundle.rubbleGroup.scale.setScalar(Math.max(0.05, 1 - p * 0.7));
+          if (c.bundle.contactShadow && c.bundle.contactShadowMat) {
+            c.bundle.contactShadow.scale.setScalar(Math.max(0.02, 0.55 * (1 - p)));
+            c.bundle.contactShadowMat.opacity = 0.37 * (1 - p);
+          }
           if (c.fadeTimer <= 0) {
             this.scene.remove(c.bundle.group);
             disposeCoverBundle(c.bundle);
@@ -2243,26 +2262,34 @@ export class BunkerBattleEngine {
       let sx = 0;
       let sy = 0;
       let sz = 0;
-      let tilt = 0;
+      let tiltZ = 0;
+      let tiltX = 0;
       if (isCritical) {
-        tilt = (c.id % 2 === 0 ? 1 : -1) * 0.045;
+        tiltZ = (c.id % 2 === 0 ? 1 : -1) * 0.045;
         sy = -0.07;
       } else if (isHeavy) {
-        tilt = (c.id % 2 === 0 ? 1 : -1) * 0.022;
+        tiltZ = (c.id % 2 === 0 ? 1 : -1) * 0.022;
         sy = -0.025;
       }
 
       if (c.hitShakeTimer > 0) {
         c.hitShakeTimer = Math.max(0, c.hitShakeTimer - dt);
-        const amp = (c.hitShakeTimer / 0.14) * 0.18;
-        sx += (Math.random() - 0.5) * amp;
-        sz += (Math.random() - 0.5) * amp;
+        const p = c.hitShakeTimer / 0.1;
+        const tremorAmp =
+          c.spec.tier === 'large' ? 0.055 : c.spec.tier === 'medium' ? 0.045 : 0.035;
+        sx += Math.sin(t * 95 + c.id * 2.1) * tremorAmp * p;
+        sz += Math.cos(t * 82 + c.id * 1.3) * tremorAmp * 0.35 * p;
+        tiltX = -0.035 * Math.sin(p * Math.PI);
+        if (c.bundle.isSmallBounceProp) {
+          sy += Math.sin(p * Math.PI) * 0.045;
+        }
       } else if (isCritical) {
         sx += Math.sin(t * 48 + c.id * 1.7) * 0.048;
       }
 
       c.bundle.body.position.set(sx, sy, sz);
-      c.bundle.body.rotation.z = tilt;
+      c.bundle.body.rotation.z = tiltZ;
+      c.bundle.body.rotation.x = tiltX;
 
       // Occasional heavy-damage black smoke & ember spark
       if (isHeavy && Math.random() < dt * (isCritical ? 3.5 : 1.5)) {
@@ -2292,13 +2319,21 @@ export class BunkerBattleEngine {
         );
       }
 
-      // Hit tint pulse on cardMat (avoid missing emissive property on MeshBasicMaterial)
+      // 受擊瞬間 0.08s 暖白閃光（MeshStandardMaterial emissive，不重編 Shader）
       if (c.flashTimer > 0) {
         c.flashTimer = Math.max(0, c.flashTimer - dt);
-        const f = c.flashTimer / 0.11;
-        c.bundle.cardMat.color.setRGB(1, 1 - f * 0.22, 1 - f * 0.35);
+        const f = c.flashTimer / 0.08;
+        for (const mat of c.bundle.flashMaterials) {
+          mat.emissive.setHex(0xfff0d4);
+          mat.emissiveIntensity = f * 0.92;
+        }
       } else {
-        c.bundle.cardMat.color.setRGB(1, 1, 1);
+        for (const mat of c.bundle.flashMaterials) {
+          if (mat.emissiveIntensity !== 0) {
+            mat.emissive.setHex(0x000000);
+            mat.emissiveIntensity = 0;
+          }
+        }
       }
     }
   }
@@ -2349,8 +2384,8 @@ export class BunkerBattleEngine {
     if (cover.destroyed) return;
     const loss = this.coverMode === 'hits' ? 1 : damage;
     cover.hp = Math.max(0, cover.hp - loss);
-    cover.flashTimer = 0.11;
-    cover.hitShakeTimer = 0.14;
+    cover.flashTimer = 0.08;
+    cover.hitShakeTimer = 0.1;
 
     const ratio = Math.max(0, Math.min(1, cover.hp / Math.max(1, cover.maxHp)));
     const nextTier: 0 | 1 | 2 | 3 =
@@ -2679,6 +2714,13 @@ export class BunkerBattleEngine {
     cover.collapsing = true;
     cover.collapseTimer = COVER_COLLAPSE_DURATION;
     cover.rubbleTimer = 1.6;
+    cover.flashTimer = 0;
+    cover.hitShakeTimer = 0;
+    cover.bundle.body.rotation.x = 0;
+    for (const mat of cover.bundle.flashMaterials) {
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0;
+    }
     cover.slots.fill(null);
 
     // 若上層區塊下方的支撐結構已全毀（或本身落地），水平裁切面貼齊地面 y = 0 並一路墜沉切齊消失
