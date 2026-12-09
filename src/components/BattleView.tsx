@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
 import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
-  STAGE_BACKDROP_BRIGHTNESS,
+  BUNKER_BACKDROP_BRIGHTNESS,
   computeBackdropCropScale,
   getBunkerBackdropConfig,
   getBunkerBackdropUrl,
@@ -10,6 +10,9 @@ import {
 import {
   BUNKER_COVER_COUNT,
   BUNKER_COVER_DEFAULT_HITS,
+  BUNKER_ROLL_COOLDOWN_SEC,
+  BUNKER_THUNDER_INIT,
+  BUNKER_THUNDER_MAX,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
   COMBO_STEP,
@@ -192,10 +195,20 @@ export const BattleView: React.FC<BattleViewProps> = ({
           coverMode: bunkerCoverMode,
           coverHits: bunkerCoverHits,
           breakVulnTimer: 0,
+          thunderTalismans: BUNKER_THUNDER_INIT,
+          thunderMax: BUNKER_THUNDER_MAX,
+          tripleShotTimer: 0,
+          rollCooldown: 0,
+          rollMaxCooldown: BUNKER_ROLL_COOLDOWN_SEC,
+          demolitionRatio: 0,
         }
       : null,
   );
 
+  const [lastDemolition, setLastDemolition] = useState<{
+    rate: number;
+    bonus: number;
+  } | null>(null);
   const [damageFlashKey, setDamageFlashKey] = useState(0);
   const [bossBannerName, setBossBannerName] = useState<string | null>(null);
   const [allCoversBanner, setAllCoversBanner] = useState(false);
@@ -408,6 +421,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
     floatingTextsRef.current = [];
     setContextLost(false);
+    setLastDemolition(null);
     setBossBannerName(null);
     setAllCoversBanner(false);
     if (allCoversTimerRef.current !== null) {
@@ -473,7 +487,15 @@ export const BattleView: React.FC<BattleViewProps> = ({
           bossBannerTimerRef.current = null;
         }, 2700);
       },
-      onStageClear: (result) => callbacksRef.current.onStageClear(result),
+      onStageClear: (result) => {
+        if (isBunker) {
+          setLastDemolition({
+            rate: result.demolitionRate ?? 0,
+            bonus: result.demolitionBonus ?? 0,
+          });
+        }
+        callbacksRef.current.onStageClear(result);
+      },
       onGameOver: (killed, total) => callbacksRef.current.onGameOver(killed, total),
       onExpGain: (amount) => callbacksRef.current.onExpGain(amount),
       onPotionConsumed: (pid) => callbacksRef.current.onPotionConsumed(pid),
@@ -629,8 +651,24 @@ export const BattleView: React.FC<BattleViewProps> = ({
     engineRef.current?.useFuryPotion();
   };
 
+  const triggerThunder = (e: React.MouseEvent | React.TouchEvent) => {
+    e.stopPropagation();
+    if (isBunker && engineRef.current && 'useThunderTalisman' in engineRef.current) {
+      engineRef.current.useThunderTalisman();
+    }
+  };
+  const triggerRoll = (e: React.MouseEvent | React.TouchEvent) => {
+    e.stopPropagation();
+    if (isBunker && engineRef.current && 'triggerDodgeRoll' in engineRef.current) {
+      engineRef.current.triggerDodgeRoll();
+    }
+  };
+
   return (
     <div
+      onContextMenu={(e) => {
+        if (isBunker) e.preventDefault();
+      }}
       className={`relative w-full h-full overflow-hidden bg-[#d5bc8f] ${
         isPlaying && !paused ? 'cursor-none' : 'cursor-default'
       }`}
@@ -639,7 +677,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       {isBunker && bunkerBgCfg && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#1e1812]"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#ece6d8]"
         >
           <img
             src={bunkerBgUrl}
@@ -650,7 +688,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
               objectPosition: bunkerBgCfg.objectPosition,
               transform: `scale(${bunkerBgScale})`,
               transformOrigin: '50% 50%',
-              filter: `brightness(${STAGE_BACKDROP_BRIGHTNESS})`,
+              filter: `brightness(${BUNKER_BACKDROP_BRIGHTNESS})`,
             }}
           />
           {/* Subtle antique scroll edge framing without backdrop-filter */}
@@ -735,10 +773,23 @@ export const BattleView: React.FC<BattleViewProps> = ({
                     : 'text-[#2e2418]'
               } ${textShadowClass}`}
             >
-              完好掩體：{bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
-              {bunkerMeta.coverMode === 'hits'
-                ? `（${bunkerMeta.coverHits} 擊）`
-                : ''}
+              完好景物：{bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
+              <span
+                className={`ml-2 ${
+                  bunkerMeta.demolitionRatio >= 0.8
+                    ? 'text-[#A83226]'
+                    : darkSky
+                      ? 'text-[#f2d68a]'
+                      : 'text-[#6c4f1d]'
+                }`}
+              >
+                （破陣 {Math.round(bunkerMeta.demolitionRatio * 100)}%）
+              </span>
+            </div>
+          )}
+          {isBunker && bunkerMeta && bunkerMeta.tripleShotTimer > 0 && (
+            <div className="mt-1 px-2 py-0.5 bg-[#152427]/92 border border-[#5be6ef] text-[11px] font-bold tracking-[0.1em] text-[#bdfbff] tabular-nums whitespace-nowrap">
+              三才散射訣 {bunkerMeta.tripleShotTimer.toFixed(1)}s
             </div>
           )}
           {isBunker && bunkerMeta && bunkerMeta.breakVulnTimer > 0 && (
@@ -1045,14 +1096,61 @@ export const BattleView: React.FC<BattleViewProps> = ({
               />
             )}
           </button>
+
+          {/* 秘境專屬：五雷轟頂符 & 禦風翻滾快捷格 */}
+          {isBunker && bunkerMeta && (
+            <>
+              <button
+                type="button"
+                onClick={triggerThunder}
+                onTouchStart={triggerThunder}
+                disabled={bunkerMeta.thunderTalismans <= 0}
+                className="relative px-2.5 py-1.5 bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors min-w-[78px] cursor-pointer disabled:opacity-50"
+                title="五雷轟頂符：消除全場敵彈、全體重傷並震裂建築（滑鼠右鍵 / F / 3）"
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] text-[#f5dba0]">
+                  <span className="font-bold text-[#ffd859]">右鍵/F</span>
+                  <span className="tabular-nums font-bold text-[#fff4d4]">
+                    ×{bunkerMeta.thunderTalismans}
+                  </span>
+                </div>
+                <div className="text-[11.5px] font-bold text-[#fff4d4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+                  五雷符
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={triggerRoll}
+                onTouchStart={triggerRoll}
+                disabled={bunkerMeta.rollCooldown > 0}
+                className="relative hidden md:block px-2.5 py-1.5 bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors min-w-[72px] cursor-pointer disabled:opacity-60"
+                title="禦風翻滾：貼地閃避並獲得 0.35 秒無敵（Shift 或雙擊 A/D）"
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
+                  <span className="font-bold text-[#8be8c2]">Shift</span>
+                  <span className="tabular-nums font-bold text-[#f5ebd4]">
+                    {bunkerMeta.rollCooldown > 0
+                      ? `${bunkerMeta.rollCooldown.toFixed(1)}s`
+                      : '就緒'}
+                  </span>
+                </div>
+                <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+                  禦風閃
+                </div>
+              </button>
+            </>
+          )}
         </div>
       )}
 
       {/* Subtle Bottom Helper Text (Desktop) & Touch Strafe + Jump Controls (Mobile) */}
       {isPlaying && (
         <>
-          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[11px] tracking-[0.14em] text-[#f5ebd4] whitespace-nowrap">
-            A/D 左右移動 · 空白鍵跳躍 · 左鍵御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定）
+          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[rgba(26,23,20,0.84)] border border-[#e8bc52]/30 text-[11px] tracking-[0.12em] text-[#f5ebd4] whitespace-nowrap">
+            {isBunker
+              ? 'A/D 奔跑 · 空白鍵跳躍 · Shift/雙擊 翻滾 · 左鍵御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
+              : 'A/D 左右移動 · 空白鍵跳躍 · 左鍵御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定）'}
           </div>
 
           <div className="md:hidden fixed bottom-5 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
@@ -1074,18 +1172,49 @@ export const BattleView: React.FC<BattleViewProps> = ({
             >
               <ChevronLeft className="w-7 h-7" />
             </button>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (!paused) engineRef.current?.triggerJump();
-              }}
-              onTouchStart={(e) => e.stopPropagation()}
-              className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
-              aria-label="御空跳躍"
-            >
-              躍
-            </button>
+
+            <div className="flex items-center gap-2 pointer-events-none">
+              {isBunker && bunkerMeta && (
+                <button
+                  type="button"
+                  onPointerDown={triggerRoll}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  disabled={bunkerMeta.rollCooldown > 0}
+                  className="pointer-events-auto w-12 h-12 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
+                  aria-label="禦風翻滾"
+                >
+                  閃
+                </button>
+              )}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (!paused) engineRef.current?.triggerJump();
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
+                aria-label="御空跳躍"
+              >
+                躍
+              </button>
+              {isBunker && bunkerMeta && (
+                <button
+                  type="button"
+                  onPointerDown={triggerThunder}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  disabled={bunkerMeta.thunderTalismans <= 0}
+                  className="pointer-events-auto relative w-12 h-12 bg-[#A83226]/92 border-2 border-[#ffd859] text-[#fff6da] font-brush text-xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
+                  aria-label="施放五雷轟頂符"
+                >
+                  雷
+                  <span className="absolute -top-1.5 -right-1.5 px-1 bg-[#1e150c] border border-[#ffd859] text-[10px] font-sans font-bold text-[#ffe27a] leading-tight tabular-nums">
+                    {bunkerMeta.thunderTalismans}
+                  </span>
+                </button>
+              )}
+            </div>
+
             <button
               type="button"
               onTouchStart={(e) => {
@@ -1161,6 +1290,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
             <div className="font-bold text-[#ffd966]">
               獲得靈石 +{hud.stonesEarned}　｜　經驗 +{hud.expEarned}
             </div>
+            {isBunker && lastDemolition && lastDemolition.bonus > 0 && (
+              <div className="mt-1 px-2.5 py-0.5 bg-[#A83226]/90 border border-[#f5dfa9]/70 text-xs font-bold text-[#fff1c9] tracking-[0.14em] inline-block">
+                拆城破陣賞！（破壞率 {Math.round(lastDemolition.rate * 100)}% · 額外靈石 +{lastDemolition.bonus}）
+              </div>
+            )}
             <div className="text-xs text-[#e0cca3] mt-1 tracking-[0.2em]">
               {isBunker
                 ? `秘境第 ${stage.id} 關・${stage.name} 已破`

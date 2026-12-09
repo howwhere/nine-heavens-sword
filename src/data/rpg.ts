@@ -504,14 +504,38 @@ export const BUNKER_TOTAL_ENEMIES = 30;
 export const BUNKER_WAVE_SIZE = 5;
 export const BUNKER_WAVE_INTERVAL = 5.0; // 每 5 秒生 5 隻（t = 0, 5, 10, 15, 20, 25s 共 6 波）
 export const BUNKER_TOTAL_WAVES = 6;
-export const BUNKER_COVER_COUNT = 9;
+export const BUNKER_COVER_COUNT = 16;
 export const BUNKER_SLOTS_PER_COVER = 4;
 
 export type BunkerCoverMode = 'hits' | 'hp';
+export type BunkerCoverTier = 'small' | 'medium' | 'large';
 export const BUNKER_COVER_MIN_HITS = 1;
 export const BUNKER_COVER_MAX_HITS = 99;
 export const BUNKER_COVER_DEFAULT_HITS = 5;
 export const BUNKER_COVER_HIT_PRESETS = [3, 5, 8, 12, 20] as const;
+
+/** 方案二「大中小三級耐久倍率」：小型 0.4×、中型 1.0×、大型主體建築 2.0× */
+export const BUNKER_COVER_TIER_MULT: Record<BunkerCoverTier, number> = {
+  small: 0.4,
+  medium: 1.0,
+  large: 2.0,
+};
+
+export function getScaledCoverDurability(
+  baseValue: number,
+  tier: BunkerCoverTier,
+): number {
+  return Math.max(1, Math.round(baseValue * BUNKER_COVER_TIER_MULT[tier]));
+}
+
+export const BUNKER_TRIPLE_SHOT_SEC = 8.0; // 三才散射訣持續秒數
+export const BUNKER_THUNDER_INIT = 2; // 秘境開局內建五雷轟頂符張數
+export const BUNKER_THUNDER_MAX = 5; // 五雷轟頂符攜帶上限
+export const BUNKER_ROLL_INVULN_SEC = 0.35; // 禦風翻滾無敵時間（秒）
+export const BUNKER_ROLL_COOLDOWN_SEC = 1.1; // 禦風翻滾冷卻（秒）
+export const BUNKER_DOUBLE_TAP_MS = 180; // 雙擊方向鍵觸發翻滾視窗（毫秒）
+export const BUNKER_DEMOLITION_RATIO = 0.8; // 拆城破陣賞需求破壞率（80%）
+export const BUNKER_DEMOLITION_STONE_BONUS_BASE = 24; // 拆城破陣賞基礎額外靈石
 
 export function clampBunkerCoverHits(value: number): number {
   if (!Number.isFinite(value)) return BUNKER_COVER_DEFAULT_HITS;
@@ -573,6 +597,11 @@ export function getBunkerBossHp(spiritStatPoints: number): number {
 /** 秘境伏魔魔王攻擊力：enemyAtk * 1.5（保留 1 位小數） */
 export function getBunkerBossAttack(hpStatPoints: number): number {
   return Number((getBunkerEnemyAttack(hpStatPoints) * 1.5).toFixed(1));
+}
+
+export function getBunkerDemolitionBonus(stageId: number): number {
+  const lv = Math.max(1, Math.min(9, Math.floor(stageId)));
+  return Math.round(BUNKER_DEMOLITION_STONE_BONUS_BASE * (1 + (lv - 1) * 0.25));
 }
 
 // ============================================================================
@@ -665,6 +694,7 @@ export function getSwordQiColorDef(id: SwordQiColorId | string): SwordQiColorDef
 export interface BattleRuntimeSettings {
   screenShake: boolean;
   autoFireToggle: boolean;
+  doubleTapRoll: boolean;
   swordQiColorId: SwordQiColorId;
 }
 

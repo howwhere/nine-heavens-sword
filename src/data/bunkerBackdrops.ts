@@ -1,3 +1,7 @@
+import bgHumanUrl from '../assets/bunker/bg_human.jpeg';
+import bgSpiritUrl from '../assets/bunker/bg_spirit.jpeg';
+import bgImmortalUrl from '../assets/bunker/bg_immortal.jpeg';
+
 export interface BackdropCropInset {
   /** Normalized left border fraction to crop out (0..0.25) */
   left: number;
@@ -12,7 +16,7 @@ export interface BackdropCropInset {
 export interface BunkerBackdropConfig {
   stageId: number;
   stageName: string;
-  /** Public web path served from /public/assets/aistudio/... */
+  /** Public web path or bundled data/asset URL */
   publicPath: string;
   /** Short description of the stage-specific destructible props shown in stage menu */
   propSummary: string;
@@ -27,12 +31,10 @@ export interface BunkerBackdropConfig {
 }
 
 /**
- * 1-to-1 stage background image mapping for「秘境伏魔」mode (Stages 1–9).
- * Each path corresponds to the user-supplied hand-painted ink-wash backdrop in
- * `public/assets/aistudio/` (offline single-file builds inject Base64 data URLs
- * via `__EMBEDDED_BUNKER_BACKDROPS__` automatically).
+ * 原版「九天登仙」9 層爬塔模式專屬背景圖（100% 保留原版 9 張 `.jfif` 與裁切對位參數）。
+ * 離線單檔版透過 `__EMBEDDED_BUNKER_BACKDROPS__` 注入 Base64 Data URL。
  */
-export const BUNKER_STAGE_BACKDROPS: Record<number, BunkerBackdropConfig> = {
+export const TOWER_STAGE_BACKDROPS: Record<number, BunkerBackdropConfig> = {
   1: {
     stageId: 1,
     stageName: '青雲山腳',
@@ -125,11 +127,110 @@ export const BUNKER_STAGE_BACKDROPS: Record<number, BunkerBackdropConfig> = {
   },
 };
 
-export const STAGE_BACKDROP_BRIGHTNESS = 0.85;
+const ZERO_CROP: BackdropCropInset = { left: 0, right: 0, top: 0, bottom: 0 };
 
 /**
- * 雙模式通用九關背景圖對照表（支援 optional `src/assets/stages/stage_N.jpg` 覆寫，
- * 預設對應已隨專案內嵌之手繪水墨背景，離線打包會自動轉為 Base64 Data URL）。
+ * v1.5.0「秘境伏魔」模式專用：三界純淨留白手繪水墨底圖（1~3 關人界、4~6 關妖冥、7~9 關仙界）。
+ * 亮度維持 0.92 保留明亮留白感，讓前景可破壞建築與高對比敵人一目瞭然。
+ */
+export const BUNKER_STAGE_BACKDROPS: Record<number, BunkerBackdropConfig> = {
+  1: {
+    stageId: 1,
+    stageName: '青雲山腳',
+    publicPath: bgHumanUrl,
+    propSummary: '雙層客棧 / 古風牌坊 / 街邊茶肆 / 酒桶',
+    crop: ZERO_CROP,
+    objectPosition: '50% 56%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.24,
+  },
+  2: {
+    stageId: 2,
+    stageName: '迷霧竹林',
+    publicPath: bgHumanUrl,
+    propSummary: '雙層客棧 / 竹林茶肆 / 古松翠竹 / 石燈籠',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.24,
+  },
+  3: {
+    stageId: 3,
+    stageName: '古剎荒村',
+    publicPath: bgHumanUrl,
+    propSummary: '荒村客棧 / 殘牌坊 / 街邊茶肆 / 巨岩酒桶',
+    crop: ZERO_CROP,
+    objectPosition: '50% 55%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.25,
+  },
+  4: {
+    stageId: 4,
+    stageName: '幽冥渡口',
+    publicPath: bgSpiritUrl,
+    propSummary: '渡口客棧 / 鎮渡牌坊 / 石燈籠 / 寒江巨岩',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.24,
+  },
+  5: {
+    stageId: 5,
+    stageName: '萬妖荒原',
+    publicPath: bgSpiritUrl,
+    propSummary: '荒原客棧 / 妖域牌坊 / 茶肆 / 巨岩酒桶',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.24,
+  },
+  6: {
+    stageId: 6,
+    stageName: '蓬萊仙島',
+    publicPath: bgSpiritUrl,
+    propSummary: '雲嵐客棧 / 望海牌坊 / 古松翠竹 / 石燈籠',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.22,
+  },
+  7: {
+    stageId: 7,
+    stageName: '南天門前',
+    publicPath: bgImmortalUrl,
+    propSummary: '天門棧樓 / 御天牌坊 / 雲闕茶肆 / 石燈巨岩',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.22,
+  },
+  8: {
+    stageId: 8,
+    stageName: '瑤池幻境',
+    publicPath: bgImmortalUrl,
+    propSummary: '瑤池水閣 / 仙門牌坊 / 翠竹靈岩 / 石燈酒桶',
+    crop: ZERO_CROP,
+    objectPosition: '50% 54%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.22,
+  },
+  9: {
+    stageId: 9,
+    stageName: '九重天巔',
+    publicPath: bgImmortalUrl,
+    propSummary: '天巔主樓 / 九重牌坊 / 仙肆重簷 / 巨岩燈陣',
+    crop: ZERO_CROP,
+    objectPosition: '50% 52%',
+    isDarkTopHud: false,
+    groundShadowOpacity: 0.24,
+  },
+};
+
+export const STAGE_BACKDROP_BRIGHTNESS = 0.85;
+export const BUNKER_BACKDROP_BRIGHTNESS = 0.92;
+
+/**
+ * 原版九天登仙模式 9 關背景圖對照表（支援 optional `src/assets/stages/stage_N.jpg` 覆寫）。
  */
 export const STAGE_BACKGROUNDS: Record<
   number,
@@ -141,7 +242,7 @@ export const STAGE_BACKGROUNDS: Record<
     crop: BackdropCropInset;
   }
 > = Object.fromEntries(
-  Object.entries(BUNKER_STAGE_BACKDROPS).map(([id, cfg]) => [
+  Object.entries(TOWER_STAGE_BACKDROPS).map(([id, cfg]) => [
     Number(id),
     {
       stageId: cfg.stageId,
@@ -153,11 +254,6 @@ export const STAGE_BACKGROUNDS: Record<
   ]),
 );
 
-/**
- * 選填覆寫圖檔偵測：若專案存在 `src/assets/stages/stage_1..9.{jpg,jpeg,png,webp,jfif}`，
- * 線上建置（`npm run build`）會自動透過 Vite ES Module 打包進 `dist/assets/`（支援 `base: './'`）；
- * 缺圖時安全回落為空物件，不中斷編譯。
- */
 const STAGE_OVERRIDE_MODULES = import.meta.glob<string>(
   '../assets/stages/stage_*.{jpg,jpeg,png,webp,jfif}',
   { eager: true, import: 'default' },
@@ -174,11 +270,13 @@ for (const [modPath, assetUrl] of Object.entries(STAGE_OVERRIDE_MODULES)) {
   }
 }
 
-export function getBunkerBackdropConfig(stageId: number): BunkerBackdropConfig {
-  return BUNKER_STAGE_BACKDROPS[stageId] ?? BUNKER_STAGE_BACKDROPS[1];
+/** 取得原版「九天登仙」爬塔關卡背景設定 */
+export function getStageBackdropConfig(stageId: number): BunkerBackdropConfig {
+  return TOWER_STAGE_BACKDROPS[stageId] ?? TOWER_STAGE_BACKDROPS[1];
 }
 
-export function getBunkerBackdropUrl(stageId: number): string {
+/** 取得原版「九天登仙」爬塔關卡背景圖 URL */
+export function getStageBackgroundUrl(stageId: number): string {
   const embedded =
     typeof __EMBEDDED_BUNKER_BACKDROPS__ !== 'undefined'
       ? __EMBEDDED_BUNKER_BACKDROPS__[stageId]
@@ -192,11 +290,17 @@ export function getBunkerBackdropUrl(stageId: number): string {
       return overrideUrl;
     }
   }
-  return getBunkerBackdropConfig(stageId).publicPath;
+  return getStageBackdropConfig(stageId).publicPath;
 }
 
-export function getStageBackgroundUrl(stageId: number): string {
-  return getBunkerBackdropUrl(stageId);
+/** 取得「秘境伏魔」關卡純淨留白水墨底圖設定 */
+export function getBunkerBackdropConfig(stageId: number): BunkerBackdropConfig {
+  return BUNKER_STAGE_BACKDROPS[stageId] ?? BUNKER_STAGE_BACKDROPS[1];
+}
+
+/** 取得「秘境伏魔」關卡純淨留白水墨底圖 URL（靜態匯入，離線單檔自動內嵌 Base64） */
+export function getBunkerBackdropUrl(stageId: number): string {
+  return getBunkerBackdropConfig(stageId).publicPath;
 }
 
 /**
@@ -208,4 +312,3 @@ export function computeBackdropCropScale(crop: BackdropCropInset): number {
   if (maxEdge <= 0.001) return 1;
   return Number(((1 / Math.max(0.5, 1 - 2 * maxEdge)) * 1.025).toFixed(4));
 }
-

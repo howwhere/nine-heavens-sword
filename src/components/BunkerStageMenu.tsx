@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Backpack,
+  BookOpen,
   Download,
   KeyRound,
   Lock,
@@ -50,6 +51,7 @@ interface BunkerStageMenuProps {
   saveData: SaveData;
   selectedBunkerStage: number;
   onOpenSettings: () => void;
+  onOpenControlsGuide: () => void;
   onSelectBunkerStage: (stageId: number) => void;
   onEnterBunkerStage: (stageId: number) => void;
   onOpenHub: () => void;
@@ -66,6 +68,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   saveData,
   selectedBunkerStage,
   onOpenSettings,
+  onOpenControlsGuide,
   onSelectBunkerStage,
   onEnterBunkerStage,
   onOpenHub,
@@ -191,6 +194,15 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
           )}
           <button
             type="button"
+            onClick={onOpenControlsGuide}
+            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            aria-label="開啟操作說明"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#e8bc52]" />
+            <span className="hidden sm:inline">操作說明</span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenSettings}
             className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
             aria-label="開啟仙府設定"
@@ -232,9 +244,9 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 動態裸裝相對規則・雙模式修為裝備 100% 互通
               </div>
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
-                九重秘境皆配置<strong className="text-[#1E1B18]">專屬手繪水墨戰場背景</strong>與獨立可破壞景物：妖魔會自兩側亭閣窗門、牌坊、石燈籠、圖騰柱、雷紋鼎與前景酒桶／玉欄探身襲擊。
-                全場 <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>掩體皆可逐步打裂轟塌（第 3 關轟毀破樓一樓將引發<strong className="text-[#A83226]">二樓連鎖傾塌</strong>），令藏匿妖魔墜落並暈眩{' '}
-                <strong className="text-[#1E1B18]">0.6 秒</strong>！
+                九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野可破壞古街建築</strong>（雙層客棧、牌坊、茶肆、酒桶、松竹、巨岩與石燈籠共{' '}
+                <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>），毀掉一樓或石柱將觸發連鎖傾塌！
+                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、打物掉寶（三才散射／甘露／天雷符）、Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；破壞率達 80% 再贈「拆城破陣賞」。
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">
@@ -268,7 +280,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.14em] text-[#2b2218]">
                 <Shield className="w-3.5 h-3.5 text-[#9a7930]" />
-                <span>可破壞物耐久設定（{BUNKER_COVER_COUNT} 處）</span>
+                <span>三級建築耐久基準（小 0.4× / 中 1.0× / 大 2.0×）</span>
               </span>
               <div className="inline-flex border border-[#7b633d]/75 bg-[#e6d6b5]">
                 <button
@@ -299,7 +311,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
             {isHitMode ? (
               <div className="flex flex-wrap items-center gap-2 tabular-nums">
                 <span className="text-[11.5px] text-[#5c4a32] tracking-wider">
-                  每座耐打：
+                  基準耐打：
                 </span>
                 <div className="inline-flex items-center border border-[#7b633d]/80 bg-[#fbf3e1]">
                   <button
@@ -517,12 +529,12 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        {isHitMode ? '掩體耐久（固定次數）' : '掩體耐久（1.2×）'}
+                        {isHitMode ? '三級耐久（小/中/大）' : '掩體基準血量（1.2×）'}
                       </span>
                       <span className="font-semibold flex items-center gap-1">
                         <Shield className="w-3 h-3 text-[#9a7930]" />
                         {isHitMode
-                          ? `${saveData.bunkerCoverHits} 次打擊`
+                          ? `${Math.max(1, Math.round(saveData.bunkerCoverHits * 0.4))} / ${saveData.bunkerCoverHits} / ${Math.round(saveData.bunkerCoverHits * 2)} 擊`
                           : coverHp.toLocaleString()}
                       </span>
                     </div>

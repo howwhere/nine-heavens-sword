@@ -41,6 +41,7 @@ export interface SaveData {
   soundEnabled: boolean; // 全域音效開關（預設開啟）
   screenShake: boolean; // 受擊鏡頭震動開關（預設開啟）
   autoFireToggle: boolean; // 單擊切換自動連發（預設關閉）
+  doubleTapRoll: boolean; // 秘境模式雙擊 A/D 觸發禦風翻滾（預設開啟）
   swordQiColorId: SwordQiColorId; // 劍氣色彩自訂（預設青金靈芒）
   updatedAt: number;
 }
@@ -116,6 +117,7 @@ export function createDefaultSave(): SaveData {
     soundEnabled: true,
     screenShake: true,
     autoFireToggle: false,
+    doubleTapRoll: true,
     swordQiColorId: 'cyan_gold',
     updatedAt: Date.now(),
   };
@@ -199,6 +201,8 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     typeof obj.screenShake === 'boolean' ? obj.screenShake : true;
   const autoFireToggle =
     typeof obj.autoFireToggle === 'boolean' ? obj.autoFireToggle : false;
+  const doubleTapRoll =
+    typeof obj.doubleTapRoll === 'boolean' ? obj.doubleTapRoll : true;
   const swordQiColorId: SwordQiColorId =
     typeof obj.swordQiColorId === 'string' &&
     VALID_SWORD_QI_COLOR_IDS.has(obj.swordQiColorId)
@@ -233,6 +237,7 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     soundEnabled,
     screenShake,
     autoFireToggle,
+    doubleTapRoll,
     swordQiColorId,
     updatedAt: clampInt(obj.updatedAt, 0, 9_999_999_999_999, Date.now()),
   };

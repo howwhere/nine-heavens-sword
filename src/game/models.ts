@@ -9,7 +9,7 @@ import {
 } from '../data/rpg';
 import {
   STAGE_BACKDROP_BRIGHTNESS,
-  getBunkerBackdropConfig,
+  getStageBackdropConfig,
   getStageBackgroundUrl,
 } from '../data/bunkerBackdrops';
 import type { BattleTextureSet } from './textures';
@@ -62,18 +62,59 @@ function addInkOutline(
   return outline;
 }
 
+export interface SpringNodeState {
+  angle: number;
+  vel: number;
+}
+
+export interface SwordsmanAnimState {
+  elapsed: number;
+  velX: number;
+  isAirborne: boolean;
+  velY: number;
+  furyActive: boolean;
+  recoil: number;
+  aimPoint: THREE.Vector3 | null;
+  /** 秘境禦風翻滾剩餘秒數（0 表示未翻滾） */
+  rollTimer?: number;
+  rollDuration?: number;
+  rollDir?: -1 | 1;
+  /** 預覽模式（洞府 3D 展示台英挺待機姿態） */
+  isPreview?: boolean;
+}
+
 export interface SwordsmanRig {
   root: THREE.Group;
   shadow: THREE.Mesh;
   shadowMat: THREE.MeshBasicMaterial;
   body: THREE.Group;
+  torsoPivot: THREE.Group;
+  headPivot: THREE.Group;
+  ponytail: THREE.Group;
+  leftArmPivot: THREE.Group;
+  rightArmPivot: THREE.Group;
+  rightFistAnchor: THREE.Object3D;
+  leftLegPivot: THREE.Group;
+  rightLegPivot: THREE.Group;
+  frontSkirtPivot: THREE.Group;
+  backSkirtPivot: THREE.Group;
+  waistRibbonsPivot: THREE.Group;
+  rimAura: THREE.Mesh;
+  rimAuraMat: THREE.MeshBasicMaterial;
+  // Color-tinted part materials updated by armor changes
+  torsoMat: THREE.MeshBasicMaterial;
+  headMat: THREE.MeshBasicMaterial;
+  leftArmMat: THREE.MeshBasicMaterial;
+  rightArmMat: THREE.MeshBasicMaterial;
+  frontSkirtMat: THREE.MeshBasicMaterial;
+  backSkirtMat: THREE.MeshBasicMaterial;
+  // Backward-compatible legacy property aliases
   bodyMat: THREE.MeshBasicMaterial;
   robeLeft: THREE.Mesh;
   robeLeftMat: THREE.MeshBasicMaterial;
   robeRight: THREE.Mesh;
   robeRightMat: THREE.MeshBasicMaterial;
   robeBack: THREE.Mesh;
-  ponytail: THREE.Group;
   rightArm: THREE.Group;
   swordPivot: THREE.Group;
   swordBlade: THREE.Mesh;
@@ -92,6 +133,18 @@ export interface SwordsmanRig {
   backSocket: THREE.Group;
   backHaloOuter: THREE.Object3D | null;
   backHaloInner: THREE.Object3D | null;
+  // Internal animation state for 60 FPS spring physics & squash-landing
+  animInternal: {
+    prevVelX: number;
+    wasAirborne: boolean;
+    landSquashTimer: number;
+    stridePhase: number;
+    facingDir: number;
+    ponytailSpring: SpringNodeState;
+    ribbonSpring: SpringNodeState;
+    frontSkirtSpring: SpringNodeState;
+    backSkirtSpring: SpringNodeState;
+  };
   disposeTextures: () => void;
 }
 
@@ -111,12 +164,312 @@ export function detectSoftwareWebGL(): boolean {
   }
 }
 
+function makePartMat(tex: THREE.CanvasTexture): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    alphaTest: 0.12,
+    side: THREE.DoubleSide,
+  });
+}
+
+function stepSpring(
+  spring: SpringNodeState,
+  target: number,
+  impulse: number,
+  stiffness: number,
+  damping: number,
+  dt: number,
+): number {
+  spring.vel += impulse;
+  const force = (target - spring.angle) * stiffness;
+  spring.vel = (spring.vel + force * dt) * Math.exp(-damping * dt);
+  spring.angle = THREE.MathUtils.clamp(spring.angle + spring.vel * dt, -1.05, 1.05);
+  return spring.angle;
+}
+
+const _fistWorld = new THREE.Vector3();
+const _fistLocal = new THREE.Vector3();
+
 /**
- * Builds the player's back-facing White-Robed Water-Ink Swordsman (白袍水墨劍修)
- * styled directly after the reference illustration: dynamic wide martial stance,
- * sweeping left ink ponytail, flaring split white coattails, dark wrapped waist sash
- * & forearm bracers, and a gleaming 3D spirit Jian sword gripped in his extended right hand,
- * enhanced with modular equipment Sockets (weapon, shoulder pauldrons, rotating back halo).
+ * 雙模式共用 8 關節水墨骨架・玄白勁裝主角的 60 FPS 動態演算（奔跑轉向、彈簧飄擺、登雲縱三段跳與翻滾）。
+ */
+export function animateSwordsmanRig(
+  rig: SwordsmanRig,
+  state: SwordsmanAnimState,
+  dt: number,
+): void {
+  const t = state.elapsed;
+  const internal = rig.animInternal;
+  const rollDur = state.rollDuration ?? 0.36;
+  const rollRem = state.rollTimer ?? 0;
+  const isRolling = rollRem > 0;
+
+  // Detect airborne -> ground landing for 0.12s elastic squash cushion (0.88x)
+  if (internal.wasAirborne && !state.isAirborne && !isRolling) {
+    internal.landSquashTimer = 0.12;
+  }
+  internal.wasAirborne = state.isAirborne;
+  if (internal.landSquashTimer > 0) {
+    internal.landSquashTimer = Math.max(0, internal.landSquashTimer - dt);
+  }
+
+  const speedX = Math.abs(state.velX);
+  const isRunning = !state.isAirborne && !isRolling && speedX > 0.55;
+  const accelX = (state.velX - internal.prevVelX) / Math.max(0.008, dt);
+  internal.prevVelX = state.velX;
+
+  if (Math.abs(state.velX) > 0.4) {
+    internal.facingDir = THREE.MathUtils.damp(
+      internal.facingDir,
+      Math.sign(state.velX),
+      16,
+      dt,
+    );
+  } else {
+    internal.facingDir = THREE.MathUtils.damp(internal.facingDir, 0, 8, dt);
+  }
+
+  // Advance leg stride phase proportional to run speed
+  if (isRunning) {
+    internal.stridePhase += dt * (7.2 + speedX * 0.68);
+  }
+
+  // Landing squash scale (0.12s -> 0.88x height bounce)
+  let bodyScaleY = 1;
+  let bodyScaleX = 1;
+  if (internal.landSquashTimer > 0) {
+    const p = Math.sin((internal.landSquashTimer / 0.12) * Math.PI);
+    bodyScaleY = 1 - 0.12 * p;
+    bodyScaleX = 1 + 0.08 * p;
+  }
+
+  if (isRolling) {
+    const rollProgress = 1 - Math.min(1, rollRem / Math.max(0.05, rollDur));
+    const dir = state.rollDir ?? 1;
+    rig.body.scale.set(0.95, 0.72, 0.95);
+    rig.body.position.set(0, 0.72, 0);
+    rig.body.rotation.set(0, dir * 0.35, -dir * rollProgress * Math.PI * 2);
+    rig.torsoPivot.rotation.set(0.28, 0, 0);
+    rig.leftLegPivot.rotation.set(-0.7, 0, 0.25);
+    rig.rightLegPivot.rotation.set(0.7, 0, -0.25);
+    rig.headPivot.rotation.set(0.25, 0, 0);
+  } else {
+    // 1. Torso & full body lean (12° = 0.21 rad forward toward sprint direction)
+    const speedRatio = Math.min(1, speedX / 10.5);
+    const leanZ = !state.isAirborne ? -Math.sign(state.velX) * 0.21 * speedRatio : -state.velX * 0.014;
+    const stepBob = isRunning
+      ? Math.abs(Math.sin(internal.stridePhase)) * 0.095
+      : Math.sin(t * 2.4) * 0.02;
+
+    rig.body.scale.set(bodyScaleX, bodyScaleY, 1);
+    rig.body.position.set(0, stepBob, 0);
+    rig.body.rotation.z = THREE.MathUtils.damp(rig.body.rotation.z, leanZ, 13, dt);
+    rig.body.rotation.x = THREE.MathUtils.damp(
+      rig.body.rotation.x,
+      isRunning ? 0.08 * speedRatio : 0,
+      12,
+      dt,
+    );
+    rig.body.rotation.y = THREE.MathUtils.damp(
+      rig.body.rotation.y,
+      isRunning ? internal.facingDir * 0.26 : 0,
+      12,
+      dt,
+    );
+
+    // Subtle chest breath & combat ready twist
+    const breathScale = 1 + Math.sin(t * 2.5) * 0.014;
+    rig.torsoPivot.scale.set(1, breathScale, 1);
+    rig.torsoPivot.rotation.set(0, isRunning ? internal.facingDir * 0.1 : 0, 0);
+
+    // 2. Left & Right Legs (Run Cycle vs 登雲縱 3-Phase Jump vs Martial Idle)
+    if (state.isAirborne) {
+      // Three-phase aerial posture: rising single-knee lift, apex float, descent ready
+      if (state.velY > 1.2) {
+        // 登雲縱起跳拔起：一膝高抬、另一腿微曲後伸
+        rig.leftLegPivot.position.y = THREE.MathUtils.damp(rig.leftLegPivot.position.y, 1.32, 16, dt);
+        rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, -0.68, 16, dt);
+        rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0.22, 14, dt);
+        rig.rightLegPivot.position.y = THREE.MathUtils.damp(rig.rightLegPivot.position.y, 1.15, 16, dt);
+        rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, 0.45, 16, dt);
+        rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, -0.18, 14, dt);
+      } else if (Math.abs(state.velY) <= 1.2) {
+        // 最高點舒展浮空
+        rig.leftLegPivot.position.y = THREE.MathUtils.damp(rig.leftLegPivot.position.y, 1.26, 12, dt);
+        rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, -0.34, 12, dt);
+        rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0.28, 12, dt);
+        rig.rightLegPivot.position.y = THREE.MathUtils.damp(rig.rightLegPivot.position.y, 1.19, 12, dt);
+        rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, 0.26, 12, dt);
+        rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, -0.24, 12, dt);
+      } else {
+        // 落地預備緩衝
+        rig.leftLegPivot.position.y = THREE.MathUtils.damp(rig.leftLegPivot.position.y, 1.18, 14, dt);
+        rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, -0.15, 14, dt);
+        rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0.14, 14, dt);
+        rig.rightLegPivot.position.y = THREE.MathUtils.damp(rig.rightLegPivot.position.y, 1.18, 14, dt);
+        rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, 0.14, 14, dt);
+        rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, -0.14, 14, dt);
+      }
+    } else if (isRunning) {
+      const stride = Math.sin(internal.stridePhase);
+      const liftL = Math.max(0, stride) * 0.13;
+      const liftR = Math.max(0, -stride) * 0.13;
+      rig.leftLegPivot.position.y = 1.18 + liftL;
+      rig.rightLegPivot.position.y = 1.18 + liftR;
+      rig.leftLegPivot.rotation.x = stride * 0.56 * speedRatio;
+      rig.rightLegPivot.rotation.x = -stride * 0.56 * speedRatio;
+      rig.leftLegPivot.rotation.z = 0.08 + stride * 0.34 * speedRatio;
+      rig.rightLegPivot.rotation.z = -0.08 - stride * 0.34 * speedRatio;
+    } else {
+      // Heroic wuxia ready stance
+      rig.leftLegPivot.position.y = THREE.MathUtils.damp(rig.leftLegPivot.position.y, 1.18, 14, dt);
+      rig.rightLegPivot.position.y = THREE.MathUtils.damp(rig.rightLegPivot.position.y, 1.18, 14, dt);
+      rig.leftLegPivot.rotation.x = THREE.MathUtils.damp(rig.leftLegPivot.rotation.x, 0.06, 12, dt);
+      rig.rightLegPivot.rotation.x = THREE.MathUtils.damp(rig.rightLegPivot.rotation.x, -0.08, 12, dt);
+      rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0.14, 12, dt);
+      rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, -0.14, 12, dt);
+    }
+
+    // 3. Left Sword-Seal Arm (counter-swing when running, poised balance otherwise)
+    const lSwing = isRunning ? -Math.sin(internal.stridePhase) * 0.42 * speedRatio : 0;
+    const lTargetZ = isRunning
+      ? -0.24 - lSwing * 0.35
+      : state.isAirborne
+        ? -0.44
+        : -0.26 + Math.sin(t * 2.4) * 0.04;
+    rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(rig.leftArmPivot.rotation.z, lTargetZ, 12, dt);
+    rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, lSwing * 0.45, 12, dt);
+
+    // 4. Head & Right Sword Arm subtly track aim direction even while body sprints
+    let aimYawBias = 0;
+    let aimPitchBias = 0;
+    if (state.aimPoint) {
+      const dx = state.aimPoint.x - rig.root.position.x;
+      const dy = state.aimPoint.y - (rig.root.position.y + 1.5);
+      aimYawBias = THREE.MathUtils.clamp(dx * 0.045, -0.35, 0.35);
+      aimPitchBias = THREE.MathUtils.clamp(dy * 0.04, -0.25, 0.25);
+    }
+    rig.headPivot.rotation.y = THREE.MathUtils.damp(
+      rig.headPivot.rotation.y,
+      -rig.body.rotation.y * 0.72 + aimYawBias * 0.55,
+      14,
+      dt,
+    );
+    rig.headPivot.rotation.z = THREE.MathUtils.damp(
+      rig.headPivot.rotation.z,
+      -rig.body.rotation.z * 0.42 - aimYawBias * 0.22,
+      14,
+      dt,
+    );
+
+    const rArmTargetZ = state.isPreview
+      ? 0.42 + Math.sin(t * 2.2) * 0.03
+      : 0.26 + aimYawBias * 0.42 + state.recoil * 0.28;
+    const rArmTargetX = state.isPreview
+      ? -0.35
+      : -0.24 - aimPitchBias * 0.55 - state.recoil * 0.35;
+    rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(rig.rightArmPivot.rotation.z, rArmTargetZ, 15, dt);
+    rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, rArmTargetX, 15, dt);
+
+    // 5. Spring-Physics Inertia for Ponytail, Waist Ribbons & Front/Back Gauze Skirts
+    const dragBias = -state.velX * 0.048;
+    const whipImpulse = accelX * 0.00055;
+    const breeze = Math.sin(t * 3.1) * 0.085;
+    const airLift = state.isAirborne ? Math.max(-0.22, -state.velY * 0.032) : 0;
+
+    const ponyAngle = stepSpring(
+      internal.ponytailSpring,
+      breeze * 1.15 + dragBias * 1.35 + airLift * 0.65,
+      whipImpulse * 1.4,
+      58,
+      7.2,
+      dt,
+    );
+    rig.ponytail.rotation.z = ponyAngle;
+    rig.ponytail.rotation.y = Math.sin(t * 2.7) * 0.08;
+
+    const ribAngle = stepSpring(
+      internal.ribbonSpring,
+      breeze * 1.25 + dragBias * 1.5 + airLift * 0.85,
+      whipImpulse * 1.65,
+      48,
+      6.4,
+      dt,
+    );
+    rig.waistRibbonsPivot.rotation.z = ribAngle;
+    rig.waistRibbonsPivot.rotation.x = isRunning ? 0.24 * speedRatio : 0.08 + Math.cos(t * 2.9) * 0.04;
+
+    const fSkirtAngle = stepSpring(
+      internal.frontSkirtSpring,
+      breeze * 0.6 + dragBias * 0.9,
+      whipImpulse * 1.0,
+      64,
+      8.0,
+      dt,
+    );
+    rig.frontSkirtPivot.rotation.z = fSkirtAngle;
+    rig.frontSkirtPivot.rotation.x = state.isAirborne
+      ? 0.28 + airLift * 0.4
+      : isRunning
+        ? 0.22 * speedRatio + Math.abs(Math.sin(internal.stridePhase)) * 0.12
+        : 0.04;
+
+    const bSkirtAngle = stepSpring(
+      internal.backSkirtSpring,
+      -breeze * 0.85 + dragBias * 1.15,
+      whipImpulse * 1.25,
+      56,
+      7.4,
+      dt,
+    );
+    rig.backSkirtPivot.rotation.z = bSkirtAngle;
+    rig.backSkirtPivot.rotation.x = state.isAirborne
+      ? -0.24 + airLift * 0.5
+      : isRunning
+        ? 0.3 * speedRatio
+        : -0.05 + Math.sin(t * 2.5) * 0.04;
+  }
+
+  // Update matrix world of rig.body so right-hand 3D Jian sword locks flush inside fist
+  rig.root.updateMatrixWorld(true);
+  rig.rightFistAnchor.getWorldPosition(_fistWorld);
+  _fistLocal.copy(_fistWorld);
+  rig.root.worldToLocal(_fistLocal);
+  rig.swordPivot.position.copy(_fistLocal);
+  if (state.aimPoint) {
+    rig.swordPivot.lookAt(state.aimPoint);
+  } else if (state.isPreview) {
+    rig.swordPivot.rotation.set(-0.62, 0.58, 0.18 + Math.sin(t * 2.2) * 0.03);
+  }
+
+  // Sword aura, starburst glint & back halo rotations
+  rig.swordAura.rotation.z += dt * (state.furyActive ? 7.5 : 3.1);
+  if (rig.taijiRibbon.visible) {
+    rig.taijiRibbon.rotation.z += dt * 3.6;
+  }
+  if (rig.backHaloOuter) {
+    rig.backHaloOuter.rotation.z += dt * (state.furyActive ? 1.65 : 0.55);
+  }
+  if (rig.backHaloInner) {
+    rig.backHaloInner.rotation.z -= dt * (state.furyActive ? 2.25 : 0.82);
+  }
+
+  const furyBoost = state.furyActive ? 0.35 + Math.sin(t * 14) * 0.1 : 0;
+  const starScale = 0.72 + Math.sin(t * 4.5) * 0.06 + state.recoil * 0.95 + furyBoost;
+  rig.hiltStar.position.set(_fistLocal.x + 0.03, _fistLocal.y, _fistLocal.z + 0.14);
+  rig.hiltStar.scale.setScalar(starScale);
+  rig.hiltStar.rotation.z = t * 0.45 + state.recoil * 0.6;
+  rig.hiltStarMat.opacity = isRolling
+    ? 0.25
+    : Math.min(1, 0.58 + state.recoil * 0.42 + (state.furyActive ? 0.25 : 0));
+  rig.rimAuraMat.opacity = isRolling ? 0.12 : 0.26 + Math.sin(t * 2.4) * 0.04;
+}
+
+/**
+ * 雙模式共用 8 關節水墨骨架主角（「玄白交錯・勁裝劍修」）：
+ * ① 頭部＋硃砂紅抹額＋左飄高馬尾 ② 玄白勁裝軀幹＋硃砂束腰 ③ 左手劍訣臂 ④ 右手＋實握 3D 發光仙劍
+ * ⑤ 左腿黑靴 ⑥ 右腿黑靴 ⑦ 前片飄逸白紗下襬 ⑧ 後片白紗下襬＋雙垂墨金飄帶
  */
 export function createSwordsman(
   shadowTex: THREE.CanvasTexture,
@@ -125,96 +478,150 @@ export function createSwordsman(
   const root = new THREE.Group();
   const heroTex = createHeroSpriteTextures(maxAnisotropy);
 
-  // Ground contact shadow aligned under wide martial stance
+  // 濃墨接地影（暗夜與明亮留白背景下皆穩定落地感）
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.56,
+    opacity: 0.7,
   });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 1.85), shadowMat);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 1.35), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(-0.08, 0.03, 0.05);
+  shadow.position.set(0, 0.03, 0.04);
   root.add(shadow);
 
   const body = new THREE.Group();
   root.add(body);
 
-  // Main articulated hand-inked figure plane (3.4 x 3.4 units; boots flush on y ≈ 0.05)
-  const bodyMat = new THREE.MeshBasicMaterial({
-    map: heroTex.body,
+  // 極淡暖金護體邊光（確保暗夜與亮白留白背景皆輪廓清晰）
+  const rimAuraMat = new THREE.MeshBasicMaterial({
+    map: heroTex.rimAura,
+    color: 0xffe494,
     transparent: true,
-    alphaTest: 0.14,
-    side: THREE.DoubleSide,
+    opacity: 0.26,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
   });
-  const bodyPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), bodyMat);
-  bodyPlane.position.set(0, 1.5, 0);
-  body.add(bodyPlane);
+  const rimAura = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.55), rimAuraMat);
+  rimAura.position.set(0, 1.56, -0.15);
+  body.add(rimAura);
 
-  // Separate animated high sweeping ink ponytail pivoted at hair knot (px 466, 152)
+  // ⑤ ⑥ 左右大腿／小腿深墨束腳長褲＋黑靴（關節原點於髖部 y = 1.18）
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.18, 1.18, -0.02);
+  const leftLegGeo = new THREE.PlaneGeometry(0.62, 1.24);
+  leftLegGeo.translate(0, -0.58, 0);
+  const leftLegMesh = new THREE.Mesh(leftLegGeo, makePartMat(heroTex.leftLeg));
+  leftLegPivot.add(leftLegMesh);
+  body.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.18, 1.18, 0.02);
+  const rightLegGeo = new THREE.PlaneGeometry(0.62, 1.24);
+  rightLegGeo.translate(0, -0.58, 0);
+  const rightLegMesh = new THREE.Mesh(rightLegGeo, makePartMat(heroTex.rightLeg));
+  rightLegPivot.add(rightLegMesh);
+  body.add(rightLegPivot);
+
+  // ⑧ 後片白紗下襬＋硃砂腰帶雙垂墨金飄帶
+  const backSkirtPivot = new THREE.Group();
+  backSkirtPivot.position.set(0, 1.24, -0.06);
+  const backSkirtGeo = new THREE.PlaneGeometry(1.22, 1.28);
+  backSkirtGeo.translate(0, -0.56, 0);
+  const backSkirtMat = makePartMat(heroTex.backSkirt);
+  const backSkirtMesh = new THREE.Mesh(backSkirtGeo, backSkirtMat);
+  backSkirtPivot.add(backSkirtMesh);
+  body.add(backSkirtPivot);
+
+  const waistRibbonsPivot = new THREE.Group();
+  waistRibbonsPivot.position.set(0, 1.24, -0.09);
+  const waistRibGeo = new THREE.PlaneGeometry(0.84, 1.26);
+  waistRibGeo.translate(0, -0.56, 0);
+  const waistRibMesh = new THREE.Mesh(waistRibGeo, makePartMat(heroTex.waistRibbons));
+  waistRibbonsPivot.add(waistRibMesh);
+  body.add(waistRibbonsPivot);
+
+  // ⑦ 前片開衩飄逸白紗下襬
+  const frontSkirtPivot = new THREE.Group();
+  frontSkirtPivot.position.set(0, 1.24, 0.06);
+  const frontSkirtGeo = new THREE.PlaneGeometry(1.04, 1.18);
+  frontSkirtGeo.translate(0, -0.52, 0);
+  const frontSkirtMat = makePartMat(heroTex.frontSkirt);
+  const frontSkirtMesh = new THREE.Mesh(frontSkirtGeo, frontSkirtMat);
+  frontSkirtPivot.add(frontSkirtMesh);
+  body.add(frontSkirtPivot);
+
+  // ② 上身玄白勁裝軀幹（原點於腰際 y = 1.12）
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 1.12, 0.01);
+  const torsoGeo = new THREE.PlaneGeometry(1.44, 1.44);
+  torsoGeo.translate(0, 0.56, 0);
+  const torsoMat = makePartMat(heroTex.torso);
+  const torsoMesh = new THREE.Mesh(torsoGeo, torsoMat);
+  torsoPivot.add(torsoMesh);
+  body.add(torsoPivot);
+
+  // ③ 左手劍訣臂（肩關節於軀幹左上）
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.34, 0.96, 0.02);
+  const leftArmGeo = new THREE.PlaneGeometry(0.72, 1.08);
+  leftArmGeo.translate(-0.16, -0.44, 0);
+  const leftArmMat = makePartMat(heroTex.leftArm);
+  const leftArmMesh = new THREE.Mesh(leftArmGeo, leftArmMat);
+  leftArmPivot.add(leftArmMesh);
+  torsoPivot.add(leftArmPivot);
+
+  // ④ 右手＋握劍錨點（肩關節於軀幹右上）
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.34, 0.96, 0.04);
+  const rightArmGeo = new THREE.PlaneGeometry(0.72, 1.08);
+  rightArmGeo.translate(0.16, -0.44, 0);
+  const rightArmMat = makePartMat(heroTex.rightArm);
+  const rightArmMesh = new THREE.Mesh(rightArmGeo, rightArmMat);
+  rightArmPivot.add(rightArmMesh);
+
+  const rightFistAnchor = new THREE.Object3D();
+  rightFistAnchor.position.set(0.34, -0.68, 0.04);
+  rightArmPivot.add(rightFistAnchor);
+  torsoPivot.add(rightArmPivot);
+
+  // ① 頭部＋硃砂抹額＋獨立左飄高馬尾
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.08, 0.02);
+  const headGeo = new THREE.PlaneGeometry(0.76, 0.76);
+  headGeo.translate(0, 0.25, 0);
+  const headMat = makePartMat(heroTex.head);
+  const headMesh = new THREE.Mesh(headGeo, headMat);
+  headPivot.add(headMesh);
+
   const ponytail = new THREE.Group();
-  ponytail.position.set(-0.153, 2.615, 0.035);
-  const ponyGeo = new THREE.PlaneGeometry(1.58, 0.79);
-  ponyGeo.translate(-0.615, -0.06, 0);
-  const ponyMesh = new THREE.Mesh(
-    ponyGeo,
-    new THREE.MeshBasicMaterial({
-      map: heroTex.ponytail,
-      transparent: true,
-      alphaTest: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
+  ponytail.position.set(-0.08, 0.44, -0.03);
+  const ponyGeo = new THREE.PlaneGeometry(1.22, 0.72);
+  ponyGeo.translate(-0.48, -0.05, 0);
+  const ponyMesh = new THREE.Mesh(ponyGeo, makePartMat(heroTex.ponytail));
   ponytail.add(ponyMesh);
-  body.add(ponytail);
+  headPivot.add(ponytail);
+  torsoPivot.add(headPivot);
 
-  // Separate animated flaring left white coattail pivoted at waist sash (px 435, 556)
-  const tlGeo = new THREE.PlaneGeometry(1.5, 1.5);
-  tlGeo.translate(-0.415, -0.635, 0);
-  const robeLeftMat = new THREE.MeshBasicMaterial({
-    map: heroTex.tailLeft,
-    transparent: true,
-    alphaTest: 0.14,
-    side: THREE.DoubleSide,
-  });
-  const robeLeft = new THREE.Mesh(tlGeo, robeLeftMat);
-  robeLeft.position.set(-0.256, 1.275, 0.025);
-  body.add(robeLeft);
-
-  // Separate animated flaring right white coattail pivoted at waist sash (px 528, 556)
-  const trGeo = new THREE.PlaneGeometry(1.38, 1.38);
-  trGeo.translate(0.445, -0.58, 0);
-  const robeRightMat = new THREE.MeshBasicMaterial({
-    map: heroTex.tailRight,
-    transparent: true,
-    alphaTest: 0.14,
-    side: THREE.DoubleSide,
-  });
-  const robeRight = new THREE.Mesh(trGeo, robeRightMat);
-  robeRight.position.set(0.053, 1.275, 0.025);
-  body.add(robeRight);
-
-  // Modular armor sockets attached to body so they lean naturally during strafing
+  // Modular armor sockets attached to torsoPivot
   const shoulderLeftSocket = new THREE.Group();
-  shoulderLeftSocket.position.set(-0.45, 2.08, 0.04);
-  body.add(shoulderLeftSocket);
+  shoulderLeftSocket.position.set(-0.38, 1.0, 0.04);
+  torsoPivot.add(shoulderLeftSocket);
 
   const shoulderRightSocket = new THREE.Group();
-  shoulderRightSocket.position.set(0.25, 2.06, 0.04);
-  body.add(shoulderRightSocket);
+  shoulderRightSocket.position.set(0.38, 1.0, 0.04);
+  torsoPivot.add(shoulderRightSocket);
 
   const backSocket = new THREE.Group();
-  backSocket.position.set(-0.08, 2.05, -0.16);
-  body.add(backSocket);
+  backSocket.position.set(0, 0.88, -0.18);
+  torsoPivot.add(backSocket);
 
-  // Subtle dummy nodes kept for rig interface stability
+  // Dummy compatibility nodes
   const robeBack = new THREE.Mesh();
   robeBack.visible = false;
-  const rightArm = new THREE.Group();
-  rightArm.visible = false;
-  body.add(robeBack, rightArm);
+  body.add(robeBack);
 
-  // Gleaming 3D Spirit Jian Sword gripped directly at the extended right hand (px 778, 462)
+  // Gleaming 3D Spirit Jian Sword gripped inside the right fist
   const guardMat = new THREE.MeshStandardMaterial({
     color: 0xf0c95c,
     emissive: 0x705212,
@@ -224,7 +631,7 @@ export function createSwordsman(
   });
 
   const swordPivot = new THREE.Group();
-  swordPivot.position.set(0.92, 1.58, -0.06);
+  swordPivot.position.set(0.78, 1.48, -0.02);
   root.add(swordPivot);
 
   const bladeMat = new THREE.MeshStandardMaterial({
@@ -234,7 +641,6 @@ export function createSwordsman(
     roughness: 0.1,
     metalness: 0.85,
   });
-  // Double-edged straight Jian blade pointing forward along local +Z
   const bladeGeo = new THREE.BoxGeometry(0.11, 0.032, 2.05);
   const swordBlade = new THREE.Mesh(bladeGeo, bladeMat);
   swordBlade.position.z = 1.08;
@@ -248,7 +654,6 @@ export function createSwordsman(
   bladeTip.scale.set(1, 0.4, 1);
   swordPivot.add(bladeTip);
 
-  // Luminous edge sheath around blade
   const edgeGlowMat = new THREE.MeshBasicMaterial({
     color: 0x4ee2ec,
     transparent: true,
@@ -263,7 +668,6 @@ export function createSwordsman(
   edgeGlow.position.z = 1.15;
   swordPivot.add(edgeGlow);
 
-  // Dual-tone golden aura ribbon exclusively revealed on 太極開天劍
   const taijiRibbon = new THREE.Mesh(
     new THREE.BoxGeometry(0.24, 0.014, 2.2),
     new THREE.MeshBasicMaterial({
@@ -279,7 +683,6 @@ export function createSwordsman(
   taijiRibbon.visible = false;
   swordPivot.add(taijiRibbon);
 
-  // Ornate golden crossguard & pommel tucked inside fist
   const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.12), guardMat);
   guard.position.z = 0.08;
   swordPivot.add(guard);
@@ -296,7 +699,6 @@ export function createSwordsman(
   pommel.position.z = -0.38;
   swordPivot.add(pommel);
 
-  // Delicate ring around crossguard
   const swordAuraMat = new THREE.MeshBasicMaterial({
     color: 0xf7dc82,
     side: THREE.DoubleSide,
@@ -311,7 +713,6 @@ export function createSwordsman(
   swordAura.position.z = 0.1;
   swordPivot.add(swordAura);
 
-  // Iconic starburst glint right on the sword crossguard
   const hiltStarMat = new THREE.MeshBasicMaterial({
     map: heroTex.starburst,
     color: 0xfff0b0,
@@ -324,7 +725,7 @@ export function createSwordsman(
     new THREE.PlaneGeometry(1.15, 1.15),
     hiltStarMat,
   );
-  hiltStar.position.set(0.92, 1.58, 0.06);
+  hiltStar.position.set(0.78, 1.48, 0.12);
   root.add(hiltStar);
 
   return {
@@ -332,14 +733,32 @@ export function createSwordsman(
     shadow,
     shadowMat,
     body,
-    bodyMat,
-    robeLeft,
-    robeLeftMat,
-    robeRight,
-    robeRightMat,
-    robeBack,
+    torsoPivot,
+    headPivot,
     ponytail,
-    rightArm,
+    leftArmPivot,
+    rightArmPivot,
+    rightFistAnchor,
+    leftLegPivot,
+    rightLegPivot,
+    frontSkirtPivot,
+    backSkirtPivot,
+    waistRibbonsPivot,
+    rimAura,
+    rimAuraMat,
+    torsoMat,
+    headMat,
+    leftArmMat,
+    rightArmMat,
+    frontSkirtMat,
+    backSkirtMat,
+    bodyMat: torsoMat,
+    robeLeft: frontSkirtMesh,
+    robeLeftMat: frontSkirtMat,
+    robeRight: backSkirtMesh,
+    robeRightMat: backSkirtMat,
+    robeBack,
+    rightArm: rightArmPivot,
     swordPivot,
     swordBlade,
     bladeTip,
@@ -357,6 +776,17 @@ export function createSwordsman(
     backSocket,
     backHaloOuter: null,
     backHaloInner: null,
+    animInternal: {
+      prevVelX: 0,
+      wasAirborne: false,
+      landSquashTimer: 0,
+      stridePhase: 0,
+      facingDir: 0,
+      ponytailSpring: { angle: 0, vel: 0 },
+      ribbonSpring: { angle: 0, vel: 0 },
+      frontSkirtSpring: { angle: 0, vel: 0 },
+      backSkirtSpring: { angle: 0, vel: 0 },
+    },
     disposeTextures: () => heroTex.dispose(),
   };
 }
@@ -403,7 +833,6 @@ function buildPauldron(
     emissiveIntensity: armor.backHalo === 'taiji' ? 0.55 : 0.2,
   });
 
-  // Layered curved eastern shoulder cap
   const mainPlate = new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
     plateMat,
@@ -413,7 +842,6 @@ function buildPauldron(
   addInkOutline(mainPlate, 1.07);
   g.add(mainPlate);
 
-  // Lower overlapping lamellar lames
   const lowerPlate = new THREE.Mesh(
     new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10, 1, false),
     plateMat,
@@ -424,14 +852,12 @@ function buildPauldron(
   addInkOutline(lowerPlate, 1.06);
   g.add(lowerPlate);
 
-  // Ornate upturned crest fin
   const crest = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.28, 4), trimMat);
   crest.position.set(side * 0.18, 0.12, 0);
   crest.rotation.z = -side * 0.78;
   crest.rotation.y = Math.PI / 4;
   g.add(crest);
 
-  // Center filigree ridge bar
   const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.075), trimMat);
   ridge.position.set(side * 0.05, 0.05, 0.05);
   ridge.rotation.z = -side * 0.42;
@@ -441,8 +867,8 @@ function buildPauldron(
 }
 
 /**
- * Dynamically applies weapon & armor Socket visuals onto a hand-inked SwordsmanRig
- * (works seamlessly in both 3D BattleEngine and CharacterHub live preview).
+ * Dynamically applies weapon & armor Socket visuals onto the 8-joint SwordsmanRig
+ * (works seamlessly in 3D BattleEngine, BunkerBattleEngine, and CharacterHub live preview).
  */
 export function applySwordsmanEquipment(
   rig: SwordsmanRig,
@@ -450,8 +876,6 @@ export function applySwordsmanEquipment(
   armor: ArmorDef,
   qiColor?: SwordQiColorDef,
 ): void {
-  // 1. Weapon Socket: blade length, emissive spectrum, crossguard & starburst tint
-  // When user chooses a custom sword-qi color preset, sync right-hand blade glow & starburst live
   const edgeTint = qiColor ? qiColor.edgeColor : weapon.bladeEmissive;
   const coreTint = qiColor ? qiColor.coreColor : weapon.bladeColor;
   const auraTint = qiColor ? qiColor.edgeColor : weapon.auraColor;
@@ -491,12 +915,23 @@ export function applySwordsmanEquipment(
   rig.swordAuraMat.color.setHex(auraTint);
   rig.hiltStarMat.color.setHex(starTint);
 
-  // 2. Armor Socket: subtle ink-friendly robe tint
-  rig.bodyMat.color.setHex(armor.robeTint);
-  rig.robeLeftMat.color.setHex(armor.robeTint);
-  rig.robeRightMat.color.setHex(armor.robeTint);
+  // Armor Socket: dynamic torso, sleeves & white-gauze skirt tone + rim aura evolution
+  rig.torsoMat.color.setHex(armor.robeTint);
+  rig.leftArmMat.color.setHex(armor.robeTint);
+  rig.rightArmMat.color.setHex(armor.robeTint);
+  rig.frontSkirtMat.color.setHex(armor.robeTint);
+  rig.backSkirtMat.color.setHex(armor.robeTint);
+  rig.rimAuraMat.color.setHex(
+    armor.id === 'jiutian'
+      ? 0x7df3fc
+      : armor.id === 'jinsi'
+        ? 0xffd778
+        : armor.id === 'xuantie'
+          ? 0xb8d4f0
+          : 0xffe494,
+  );
 
-  // 3. Shoulder Pauldron Sockets
+  // Shoulder Pauldron Sockets
   clearAndDisposeSocket(rig.shoulderLeftSocket);
   clearAndDisposeSocket(rig.shoulderRightSocket);
   if (armor.hasShoulders) {
@@ -504,7 +939,7 @@ export function applySwordsmanEquipment(
     rig.shoulderRightSocket.add(buildPauldron(1, armor));
   }
 
-  // 4. Back Socket Rotating Spiritual Halo (TorusGeometry)
+  // Back Socket Rotating Spiritual Halo
   clearAndDisposeSocket(rig.backSocket);
   rig.backHaloOuter = null;
   rig.backHaloInner = null;
@@ -580,7 +1015,6 @@ export function applySwordsmanEquipment(
     );
     inner.add(innerRing);
 
-    // Yin-Yang orbiting dual pearls
     const yangPearl = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 10, 8),
       new THREE.MeshBasicMaterial({ color: 0xffe484 }),
@@ -936,7 +1370,7 @@ export function mountStageBackdropPlane(
   let mat: THREE.MeshBasicMaterial | null = null;
 
   const url = getStageBackgroundUrl(stageId);
-  const cfg = getBunkerBackdropConfig(stageId);
+  const cfg = getStageBackdropConfig(stageId);
   const loader = new THREE.TextureLoader();
 
   loader.load(

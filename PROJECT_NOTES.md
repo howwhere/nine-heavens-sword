@@ -2,37 +2,30 @@
 
 ## 1. 專案概述與當前版本
 - **核心目標**：《三界御劍行》是一款古卷水墨風格、純前端零後端的 3D 第三人稱御劍斬妖網頁遊戲，包含直向《三界九天圖》9 層推進「九天登仙」與街機靜止掩體「秘境伏魔」雙模式，支援 Windows 雙擊單一離線 HTML 檔遊玩。
-- **當前最新版本**：`v1.4.1`（`package.json` `"version": "1.4.1"`）
+- **當前最新版本**：`v1.5.0`（`package.json` `"version": "1.5.0"`）
 - **使用技術與套件**：
   - 核心框架：`react` `^19.0.1`、`react-dom` `^19.0.1`、`typescript` `^7.0.2`、`vite` `^8.3.0`、`@vitejs/plugin-react` `^6.1.1`
-  - 3D 繪圖與音效：`three` `^0.187.0`、`@types/three` `^0.187.0`、零依賴原生 Web Audio API 合成器（17 組音效）
+  - 3D 繪圖與音效：`three` `^0.187.0`、`@types/three` `^0.187.0`、零依賴原生 Web Audio API 合成器（22 組音效）
   - 樣式與圖示：`tailwindcss` `^4.3.3`、`@tailwindcss/vite` `^4.3.3`、`lucide-react` `^0.546.0`、`motion` `^12.23.24`
   - 打包／執行工具：`esbuild` `^0.28.0`（維持相容 Vite 8 與 `tsx`）、`tsx` `^4.21.0`
 
 ## 2. 關鍵檔案與架構說明
 - `GAME_SPEC.md`：單一事實來源（Single Source of Truth）遊戲規格書，標註 `[LOCKED]` / `[TUNABLE]` / `[EXTENSIBLE]` 與高風險防回退清單。
-- `package.json`：專案版本號（`1.4.1`）與指令（`dev`、`build`、`build:offline`、`lint`）。
+- `package.json`：專案版本號（`1.5.0`）與指令（`dev`、`build`、`build:offline`、`lint`）。
 - `metadata.json`：AI Studio Applet 名稱與描述（《三界御劍行》，鎖定不可更名）。
-- `src/App.tsx`：七態狀態機（`MAP_SCREEN`、`BUNKER_MENU`、`CHARACTER_HUB`、`BATTLE_SCREEN`、`STAGE_CLEAR`、`GAME_OVER`、`ALL_CLEAR`）、全域存檔／音效同步、戰鬥中 `ESC` 暫停切換與各面板事件串接。
+- `src/App.tsx`：七態狀態機（`MAP_SCREEN`、`BUNKER_MENU`、`CHARACTER_HUB`、`BATTLE_SCREEN`、`STAGE_CLEAR`、`GAME_OVER`、`ALL_CLEAR`）、全域存檔／音效／`doubleTapRoll` 同步、戰鬥中 `ESC` 暫停切換與 `ControlsGuideModal` 古卷操作說明串接。
 - `src/data/stages.ts`：9 層關卡設定、界域主題與 AI 行為定義。
-- `src/data/rpg.ts`：武器／裝甲／丹藥表、1.5× 登塔成長公式、飛空與移速分檔、秘境伏魔動態裸裝公式、6 種劍氣色彩（`SWORD_QI_COLORS`）、9 關高對比敵人色盤（`STAGE_ENEMY_PALETTES`）、妖氣彈霓虹配色，以及跳躍／連擊暴擊／魔核破綻／全破陣／洗點常數。
-- `src/data/bunkerBackdrops.ts`：雙模式通用九關背景圖對照表（`STAGE_BACKGROUNDS`）、外框自動裁切參數與統一壓暗係數（`STAGE_BACKDROP_BRIGHTNESS = 0.85`）。
-- `src/game/saveManager.ts`：`SaveManager` v2 持久化（`three_realms_sword_progress_v2`、自動遷移 v1）、`SaveStorageAdapter` 擴充介面、NG+ 單模式重置、徹底洗髓與 `SJYJ2:<fnv1a>:<base64>` 跨裝置引魂玉簡碼。
-- `src/game/audio.ts`：純 Web Audio API 合成音效引擎（17 組音效，含 `playJump`、`playCritHit`、`playCoreBreak`、`playAllCoversBroken`）。
-- `src/game/models.ts`：主角 3D 實握仙劍與 Socket 裝備外觀套用、九關高對比敵人模型／雙向 `BackSide` 描邊／妖陣光環、魔王胸口魔核、高對比霓虹拖尾妖氣彈，以及 `mountStageBackdropPlane`。
-- `src/game/bunkerModels.ts`：秘境伏魔 9 處可逐步破壞古風建築／酒桶／道具與 4 階段剝落／爆炸廢墟模型。
-- `src/game/heroSprite.ts` / `src/game/textures.ts`：程式化手繪水墨主角關節 Alpha 貼圖與場景 Canvas 貼圖。
-- `src/game/mapPainter.ts`：程式化手繪水墨備援古卷繪製器。
-- `src/game/battleEngine.ts`：「九天登仙」3D 推進戰鬥引擎（跟隨鏡頭、10 怪、地面＋飛空、跳躍鎖定拋物線、自動連發、連擊暴擊、魔核破綻、暫停與即時設定熱更新）。
-- `src/game/bunkerBattleEngine.ts`：「秘境伏魔」獨立靜止戰場引擎（30 怪 6 波、9 處可破壞掩體與連鎖傾塌、跳躍越過矮掩體射擊、全破陣 3 秒 +20% 易傷）。
-- `src/game/offlineDownload.ts`：線上預覽一鍵下載離線單檔 HTML 工具（離線版自動隱藏按鈕）。
-- `src/components/ScrollMap.tsx`：540×2360 直向長卷《三界九天圖》、嚴格垂直中軸 9 層節點、雙底圖切換與 1.22s 攀升動畫。
-- `src/components/BunkerStageMenu.tsx`：秘境九重關選單面板與雙向同步掩體設定。
-- `src/components/CharacterHub.tsx`：洞府整備三頁籤（屬性含 50 靈石洗髓重修／3D 可旋轉預覽裝備欄／仙坊商店）。
-- `src/components/BattleView.tsx`：WebGL 掛載層、2D `hud-canvas`（`20px` 八卦準星＋浮動傷害／暴擊／弱點字）、主角頭頂血條、深墨丹藥快捷列、連擊暴擊面板與行動端「躍」鍵。
-- `src/components/SettingsModal.tsx`：古卷「仙府設定」統一面板（音效與震動／單擊自動連發／6 色劍氣／秘境掩體雙向設定）。
-- `src/components/TransferModal.tsx`：跨裝置「引魂玉簡碼」匯出／匯入介面。
-- `scripts/build-offline.mjs` & `打包離線版.bat`：Windows 單檔離線 HTML 打包腳本（同步輸出至 `dist-offline/三界御劍行-離線單檔版.html` 與 `public/sanjie-yujian-offline.html`，約 12.26 MB）。
+- `src/data/rpg.ts`：武器／裝甲／丹藥表、1.5× 登塔成長公式、飛空與移速分檔、秘境伏魔動態裸裝公式與三級耐久倍率（`BUNKER_COVER_TIER_MULT`: 0.4×/1.0×/2.0×）、五雷符／三才散射／禦風翻滾／拆城破陣賞常數、6 種劍氣色彩與 `doubleTapRoll`。
+- `src/data/bunkerBackdrops.ts`：九天登仙 9 關 `.jfif`（`0.85` 壓暗）與秘境伏魔 3 界留白底圖（`bg_human` / `bg_spirit` / `bg_immortal`，`BUNKER_BACKDROP_BRIGHTNESS = 0.92`）。
+- `src/game/saveManager.ts`：`SaveManager` v2 持久化（`three_realms_sword_progress_v2`，含 `doubleTapRoll`）、`SJYJ2:` 跨裝置引魂玉簡碼。
+- `src/game/audio.ts`：純 Web Audio API 合成音效引擎（22 組音效，含 `playThunderTalisman`、`playDodgeRoll`、`playBulletParry`、`playPickupCollect`、`playBuildingCollapse`）。
+- `src/game/models.ts` / `src/game/heroSprite.ts`：**8 關節動態水墨「玄白交錯・勁裝劍修」**（`buildSwordsmanRig`、`animateSwordsmanRig`、3D Socket 換裝）、九關高對比敵人與霓虹拖尾妖氣彈。
+- `src/game/bunkerModels.ts`：載入 `src/assets/bunker/` 7 張物件圖與四邊泛洪自動去背（`loadCutoutInkTexture`）、16 處全場景可破壞建築（獨立 `384×384` CanvasTexture、無血條、蜘蛛網龜裂與 `destination-out` 透明破洞、1.6s 壓垮清空與 `.dispose()`）。
+- `src/game/battleEngine.ts`：「九天登仙」3D 推進戰鬥引擎（原版玩法與背景 100% 保留，升級套用 8 關節主角）。
+- `src/game/bunkerBattleEngine.ts`：「秘境伏魔」《荒野大鏢客》街機引擎（30 怪 6 波三兵種＋火罐預警圈、打物掉寶、五雷清場符、劍氣劈彈、禦風翻滾 3 殘影、`≥80%` 拆城破陣賞）。
+- `src/components/ControlsGuideModal.tsx` & `src/components/SettingsModal.tsx`：古卷雙頁籤設定／操作說明面板（PC 鍵鼠／手機觸控／秘境街機圖文對照）與 `doubleTapRoll` 開關。
+- `src/components/ScrollMap.tsx` / `src/components/BunkerStageMenu.tsx` / `src/components/CharacterHub.tsx` / `src/components/BattleView.tsx`：雙模式地圖與選單（含操作說明入口）、洞府 1.0× 8 關節預覽、戰鬥右鍵攔截與五雷符／禦風閃／觸控按鍵。
+- `scripts/build-offline.mjs` & `打包離線版.bat`：Windows 單檔離線 HTML 打包腳本（自動將 `src/assets/bunker/` 等靜態資源轉 Data URI 內嵌，確保 `file://` 不破圖）。
 - `.github/workflows/build-offline.yml`：推送 `main` / `master` 時以 Node.js 24 自動打包，更新固定標籤 `latest-offline` 之 Release 附件並保留 30 天 Artifacts。
 
 ## 3. 已定案的技術決策與鐵律（不可隨意更動）
@@ -58,6 +51,7 @@
 - **[工作區無 `.git` 目錄]**：AI Studio 容器內未初始化 git repository → **[解決方案]**：切勿於終端執行 `git` 指令，改由使用者透過 Sync to GitHub 介面搭配提供的中文 Commit Message 推送。
 
 ## 5. 版本更迭與中文 Commit 紀錄 (Version History)
+- **v1.5.0**（2026-12-08）：`實作雙模式 8 關節動態水墨主角與秘境伏魔大鏢客街機破陣大改版（手繪去背、三級耐久壓垮、五雷符、禦風翻滾與操作說明古卷）` — 重塑雙模式＋洞府預覽共用「8 關節玄白勁裝劍修」並加入轉向衝刺、彈簧慣性擺動與登雲縱跳躍；載入 `src/assets/bunker/` 10 張手繪水墨圖與四邊泛洪去背，建立 16 處無血條可破壞街景建築（小 0.4×／中 1.0×／大 2.0× 三級耐久、蜘蛛網龜裂＋透明破洞＋1.6 秒壓垮移除）；實作打物掉寶（三才散射訣／靈石／甘露／天雷符）、五雷轟頂清場符（右鍵/F/3）、劍氣劈散敵彈、禦風翻滾（Shift/雙擊 `A/D`＋3 殘影）、3 類動態兵種（含拋物線火罐預警圈）與 `≥80%` 拆城破陣賞；新增古卷《操作說明》彈窗及設定頁雙頁籤，擴充 5 組音效並驗證離線單檔打包。
 - **v1.4.1**（2026-12-08）：`調整跳躍高度減半並鎖定空中拋物線軌跡，更新規格書與專案記憶檔` — 將 `JUMP_VEL_Y` 由 `11.5` 調降為 `8.1`（最高約 `1.17` 單位）、微滯空改為 `|velY| < 1.2` / `0.12s`；雙戰鬥引擎新增 `airborneVelX` 起跳鎖定水平慣性（滯空忽略左右輸入、觸邊歸零、落地恢復操控）；下修秘境越矮掩體門檻至 `0.55`；更新 `package.json` 版本號、`GAME_SPEC.md`、重建離線單檔並建立 `PROJECT_NOTES.md`。
 - **v1.4.0**（2026-12-07）：`新增仙府設定頁與ESC暫停、九關降亮背景、高對比敵彈分離、空白鍵跳躍與戰鬥體驗優化` — 新增 `SettingsModal`（統一收納全站靜音鈕、音效／震動／單擊自動連發／6 色劍氣／秘境掩體雙向設定）與 `ESC` 戰鬥自動暫停；雙模式掛載九關降亮（`0.85`）背景圖；實作敵人九關互補色盤、雙向描邊、妖陣光環與霓虹拖尾妖氣彈；新增 `Space`／行動端「躍」鍵跳躍、連擊暴擊（每 10 擊 +15%、1.8× 傷）、第 9 關魔王魔核破綻（3× 傷）、秘境全破陣 3 秒 +20% 易傷、洞府 50 靈石洗髓重修與深墨丹藥快捷列；擴充 `SaveManager` v2 設定欄位與 4 組合成音效。
 - **v1.3.0**（2026-12-06）：`新增秘境伏魔靜止戰場模式與九關專屬手繪水墨背景圖內嵌` — 新增獨立 `BUNKER_MENU` 與 `BunkerBattleEngine`（30 怪 6 波、9 處可逐步破壞街機樓閣與酒桶、連鎖傾塌、可自訂 1～99 受打擊次數或 1.2× 動態血量、動態裸裝相對公式）；內嵌 9 張關卡專屬水墨背景圖至離線單檔 HTML 並確保下載按鈕正常顯示。
@@ -73,8 +67,11 @@
 - [x] 雙模式九關專屬降亮（`0.85`）手繪背景圖與敵人／妖氣彈高對比視覺分離系統
 - [x] `Space`／行動端「躍」鍵跳躍（半高 `1.17` 單位＋起跳鎖定拋物線、空中禁用轉向）
 - [x] 連擊暴擊、第 9 關魔王魔核破綻（3× 弱點）與秘境九掩體全破陣易傷提示
-- [x] `SaveManager` v2 自動存檔、`SJYJ2:` 跨裝置引魂玉簡碼與 Windows 離線單檔 HTML（12.26 MB）
-- [x] 同步更新 `GAME_SPEC.md` 與建立 `PROJECT_NOTES.md`（`v1.4.1`）
-- [ ] 同步更新 `README.md` 與 `.github/workflows/build-offline.yml` 內的遊戲操作說明（補上 `Space` 跳躍、`Q/E` 丹藥與 `ESC` 暫停設定）
+- [x] `SaveManager` v2 自動存檔、`SJYJ2:` 跨裝置引魂玉簡碼與 Windows 離線單檔 HTML
+- [x] 雙模式共用 8 關節動態水墨「玄白勁裝劍修」與洞府 1.0× 預覽同步（`v1.5.0`）
+- [x] 秘境 10 張手繪水墨去背素材、70%～80% 無血條三級耐久建築群＋1.6 秒壓垮清空（`v1.5.0`）
+- [x] 秘境《荒野大鏢客》街機機制（打物掉寶、五雷清場符、劍氣劈彈、禦風翻滾、3 兵種與拆城破陣賞）（`v1.5.0`）
+- [x] 古卷《操作說明》彈窗與仙府設定雙頁籤切換（`v1.5.0`）
+- [ ] 同步更新 `README.md` 內的遊戲操作說明
 - [ ] （可選擴充）通關評級（甲／乙／丙）與最高連擊／無傷紀錄顯示
-- [ ] （可選擴充）妖魔圖鑑卷軸、難度選擇（凡境／靈境／劫境）或主動劍訣技能
+- [ ] （可選擴充）妖魔圖鑑卷軸與難度選擇（凡境／靈境／劫境）

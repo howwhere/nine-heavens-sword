@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Backpack, Download, KeyRound, Settings, Shield } from 'lucide-react';
+import { Backpack, BookOpen, Download, KeyRound, Settings, Shield } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
   OFFLINE_DOWNLOAD_FILENAME,
@@ -41,6 +41,7 @@ interface ScrollMapProps {
   onOpenHub: () => void;
   onOpenTransfer: () => void;
   onOpenSettings: () => void;
+  onOpenControlsGuide: () => void;
   onHardReset: () => void;
 }
 
@@ -65,6 +66,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   onOpenHub,
   onOpenTransfer,
   onOpenSettings,
+  onOpenControlsGuide,
   onHardReset,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -458,13 +460,13 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             <div className="text-[#e2cfab] font-semibold tracking-wider mb-1">
               御劍操控
             </div>
-            <div>A / D 或 ← / →　橫移閃避</div>
-            <div>滑鼠游標　八卦準星瞄準</div>
-            <div>按住左鍵　連發劍氣</div>
-            <div>Q / 1 回血丹　·　E / 2 暴氣散</div>
+            <div>A / D 或 ← / →　橫移 · 空白鍵跳躍</div>
+            <div>滑鼠瞄準 · 按住左鍵連發劍氣</div>
+            <div>Q / 1 回血丹 · E / 2 暴氣散</div>
+            <div>秘境：Shift/雙擊翻滾 · 右鍵/F 五雷符</div>
           </div>
 
-          <div className="flex items-center gap-2.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             {hasCustomImage && (
               <div className="flex items-center bg-[#14100d]/85 border border-[#e8bc52]/30 p-0.5 text-[12px]">
                 <button
@@ -491,6 +493,15 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
                 </button>
               </div>
             )}
+            <button
+              type="button"
+              onClick={onOpenControlsGuide}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[#e6d5b2] bg-[#14100d]/85 border border-[#e8bc52]/30 hover:border-[#e8bc52]/70 transition-colors cursor-pointer whitespace-nowrap"
+              aria-label="開啟操作說明"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span>操作說明</span>
+            </button>
             <button
               type="button"
               onClick={onOpenSettings}
@@ -581,6 +592,16 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
                 </span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={onOpenControlsGuide}
+              className="flex items-center gap-1 px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer whitespace-nowrap"
+              aria-label="開啟操作說明"
+              title="操作說明"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#e8bc52]" />
+              <span className="hidden sm:inline">說明</span>
+            </button>
             <button
               type="button"
               onClick={onOpenSettings}

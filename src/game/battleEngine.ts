@@ -36,6 +36,7 @@ import {
 } from '../data/rpg';
 import { createBattleTextures, type BattleTextureSet } from './textures';
 import {
+  animateSwordsmanRig,
   applySwordsmanEquipment,
   buildStageWorld,
   createCrescentSwordQi,
@@ -82,6 +83,8 @@ export interface StageClearResult {
   total: number;
   stonesEarned: number;
   expEarned: number;
+  demolitionRate?: number;
+  demolitionBonus?: number;
 }
 
 export interface BattleHudSnapshot {
@@ -301,6 +304,7 @@ export class BattleEngine {
   private swordRecoil = 0;
   private fireKick = 0;
   private shakeIntensity = 0;
+  private runDustAccum = 0;
 
   private combo = 0;
   private bossCoreWasExposed = false;
@@ -911,72 +915,41 @@ export class BattleEngine {
     this.swordsman.shadow.position.y = (0.03 - this.playerY) / HERO_SCALE;
     const shadowScale = Math.max(0.58, 1 - this.playerY * 0.22);
     this.swordsman.shadow.scale.setScalar(shadowScale);
-    this.swordsman.shadowMat.opacity = Math.max(0.24, 0.56 - this.playerY * 0.16);
+    this.swordsman.shadowMat.opacity = Math.max(0.28, 0.7 - this.playerY * 0.2);
 
-    // Subtle body lean & robe/ponytail dynamics responding to strafing
-    const lean = -this.playerVelX * 0.022;
-    this.swordsman.body.rotation.z = THREE.MathUtils.damp(
-      this.swordsman.body.rotation.z,
-      lean,
-      10,
-      dt,
-    );
-    this.swordsman.body.position.y =
-      this.playerY > 0.01
-        ? 0
-        : Math.abs(this.playerVelX) * 0.012 * Math.abs(Math.sin(this.elapsed * 13));
+    // Emit faint ink dust puffs under boots while sprinting on ground
+    if (this.playerY <= 0.01 && Math.abs(this.playerVelX) > 3.2) {
+      this.runDustAccum += dt;
+      if (this.runDustAccum >= 0.085) {
+        this.runDustAccum = 0;
+        _v1.set(
+          this.playerX - Math.sign(this.playerVelX) * 0.28,
+          baseY + 0.08,
+          PLAYER_Z + 0.06,
+        );
+        this.spawnBurst(_v1, 2, 'ink', 1.9);
+      }
+    } else {
+      this.runDustAccum = 0;
+    }
 
     this.updatePlayerIdleVisuals(dt);
   }
 
   private updatePlayerIdleVisuals(dt: number): void {
-    const t = this.elapsed;
-    const moveFactor = this.playerVelX * 0.032;
-    const wind = Math.sin(t * 3.1) * 0.065;
-
-    // Gentle fluttering of the articulated hand-inked coattails & left-sweeping ponytail
-    this.swordsman.robeLeft.rotation.z =
-      wind * 1.15 + moveFactor * 0.85 + Math.sin(t * 4.4) * 0.03;
-    this.swordsman.robeRight.rotation.z =
-      -wind * 0.95 + moveFactor * 0.75 + Math.cos(t * 3.9) * 0.025;
-    this.swordsman.ponytail.rotation.z =
-      Math.sin(t * 3.8) * 0.11 + moveFactor * 1.15;
-
-    // Spirit Jian sword gripped in extended right hand, tracking 3D aim point + subtle thrust recoil
     this.swordRecoil = THREE.MathUtils.damp(this.swordRecoil, 0, 14, dt);
-    const leanOffset = this.swordsman.body.rotation.z;
-    const handX = 0.92 - leanOffset * 0.25;
-    const handY =
-      1.58 +
-      this.swordsman.body.position.y +
-      Math.sin(t * 2.6) * 0.025;
-    const handZ = -0.06 - this.swordRecoil * 0.28;
-
-    this.swordsman.swordPivot.position.set(handX, handY, handZ);
-    this.swordsman.swordPivot.lookAt(this.aimPoint);
-    this.swordsman.swordAura.rotation.z += dt * (this.furyTimer > 0 ? 7.5 : 3.2);
-    if (this.swordsman.taijiRibbon.visible) {
-      this.swordsman.taijiRibbon.rotation.z += dt * 3.8;
-    }
-
-    // Rotate armor backSocket spiritual halos smoothly
-    if (this.swordsman.backHaloOuter) {
-      this.swordsman.backHaloOuter.rotation.z += dt * (this.furyTimer > 0 ? 1.65 : 0.52);
-    }
-    if (this.swordsman.backHaloInner) {
-      this.swordsman.backHaloInner.rotation.z -= dt * (this.furyTimer > 0 ? 2.25 : 0.78);
-    }
-
-    // Starburst flare on sword crossguard (intensifies on fire & during 狂靈暴氣散)
-    const furyBoost = this.furyTimer > 0 ? 0.35 + Math.sin(t * 14) * 0.1 : 0;
-    const starScale =
-      0.72 + Math.sin(t * 4.5) * 0.06 + this.swordRecoil * 0.95 + furyBoost;
-    this.swordsman.hiltStar.position.set(handX + 0.04, handY, handZ + 0.14);
-    this.swordsman.hiltStar.scale.setScalar(starScale);
-    this.swordsman.hiltStar.rotation.z = t * 0.45 + this.swordRecoil * 0.6;
-    this.swordsman.hiltStarMat.opacity = Math.min(
-      1,
-      0.58 + this.swordRecoil * 0.42 + (this.furyTimer > 0 ? 0.25 : 0),
+    animateSwordsmanRig(
+      this.swordsman,
+      {
+        elapsed: this.elapsed,
+        velX: this.playerVelX,
+        isAirborne: this.playerY > 0.01 || this.playerVelY > 0,
+        velY: this.playerVelY,
+        furyActive: this.furyTimer > 0,
+        recoil: this.swordRecoil,
+        aimPoint: this.ended ? null : this.aimPoint,
+      },
+      dt,
     );
   }
 

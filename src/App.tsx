@@ -20,6 +20,7 @@ import { ScrollMap } from './components/ScrollMap';
 import { BunkerStageMenu } from './components/BunkerStageMenu';
 import { BattleView, type LevelUpNotice } from './components/BattleView';
 import { CharacterHub, type LastClearReward } from './components/CharacterHub';
+import { ControlsGuideModal } from './components/ControlsGuideModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TransferModal } from './components/TransferModal';
 import { soundEngine } from './game/audio';
@@ -48,6 +49,7 @@ function buildBattleLoadout(data: SaveData): BattlePlayerLoadout {
     runtimeSettings: {
       screenShake: data.screenShake,
       autoFireToggle: data.autoFireToggle,
+      doubleTapRoll: data.doubleTapRoll,
       swordQiColorId: data.swordQiColorId,
     },
   };
@@ -81,6 +83,7 @@ export default function App() {
   const [levelUpNotice, setLevelUpNotice] = useState<LevelUpNotice | null>(null);
   const [transferOpen, setTransferOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [controlsGuideOpen, setControlsGuideOpen] = useState<boolean>(false);
 
   const clearTimerRef = useRef<number | null>(null);
   const levelUpTimerRef = useRef<number | null>(null);
@@ -96,18 +99,23 @@ export default function App() {
     soundEngine.setMuted(!saveData.soundEnabled);
   }, [saveData.soundEnabled]);
 
-  // PC shortcut: ESC toggles SettingsModal (and pauses/resumes battle) during BATTLE_SCREEN
+  // PC shortcut: ESC toggles SettingsModal (or closes ControlsGuideModal) during BATTLE_SCREEN
   useEffect(() => {
     if (gameState !== 'BATTLE_SCREEN') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.repeat) return;
       if (transferOpen) return;
+      if (controlsGuideOpen) {
+        e.preventDefault();
+        setControlsGuideOpen(false);
+        return;
+      }
       e.preventDefault();
       setSettingsOpen((prev) => !prev);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState, transferOpen]);
+  }, [gameState, transferOpen, controlsGuideOpen]);
 
   useEffect(() => {
     return () => {
@@ -136,13 +144,23 @@ export default function App() {
     () => ({
       screenShake: saveData.screenShake,
       autoFireToggle: saveData.autoFireToggle,
+      doubleTapRoll: saveData.doubleTapRoll,
       swordQiColorId: saveData.swordQiColorId,
     }),
-    [saveData.screenShake, saveData.autoFireToggle, saveData.swordQiColorId],
+    [
+      saveData.screenShake,
+      saveData.autoFireToggle,
+      saveData.doubleTapRoll,
+      saveData.swordQiColorId,
+    ],
   );
 
   const handleOpenSettings = useCallback(() => {
     setSettingsOpen(true);
+  }, []);
+
+  const handleOpenControlsGuide = useCallback(() => {
+    setControlsGuideOpen(true);
   }, []);
 
   const handleChangeSoundEnabled = useCallback((enabled: boolean) => {
@@ -163,6 +181,12 @@ export default function App() {
       prev.autoFireToggle === enabled
         ? prev
         : { ...prev, autoFireToggle: enabled },
+    );
+  }, []);
+
+  const handleChangeDoubleTapRoll = useCallback((enabled: boolean) => {
+    setSaveData((prev) =>
+      prev.doubleTapRoll === enabled ? prev : { ...prev, doubleTapRoll: enabled },
     );
   }, []);
 
@@ -367,6 +391,8 @@ export default function App() {
             stonesEarned: result.stonesEarned,
             expEarned: result.expEarned,
             levelsGained: battleLevelsGainedRef.current,
+            demolitionRate: result.demolitionRate,
+            demolitionBonus: result.demolitionBonus,
           });
           setPendingAscendFrom(stageId);
           if (modeSnapshot === 'bunker') {
@@ -585,6 +611,7 @@ export default function App() {
           }}
           onOpenTransfer={() => setTransferOpen(true)}
           onOpenSettings={handleOpenSettings}
+          onOpenControlsGuide={handleOpenControlsGuide}
           onHardReset={handleHardReset}
         />
       )}
@@ -594,6 +621,7 @@ export default function App() {
           saveData={saveData}
           selectedBunkerStage={selectedBunkerStage}
           onOpenSettings={handleOpenSettings}
+          onOpenControlsGuide={handleOpenControlsGuide}
           onSelectBunkerStage={setSelectedBunkerStage}
           onEnterBunkerStage={handleEnterBunkerStage}
           onOpenHub={() => {
@@ -646,7 +674,7 @@ export default function App() {
           stage={activeStage}
           battleKey={battleKey}
           gameState={gameState}
-          paused={settingsOpen || transferOpen}
+          paused={settingsOpen || transferOpen || controlsGuideOpen}
           runtimeSettings={runtimeSettings}
           loadout={battleLoadout}
           hpPoints={saveData.hpPoints}
@@ -677,9 +705,15 @@ export default function App() {
         onChangeSoundEnabled={handleChangeSoundEnabled}
         onChangeScreenShake={handleChangeScreenShake}
         onChangeAutoFireToggle={handleChangeAutoFireToggle}
+        onChangeDoubleTapRoll={handleChangeDoubleTapRoll}
         onChangeSwordQiColor={handleChangeSwordQiColor}
         onChangeCoverMode={handleChangeBunkerCoverMode}
         onChangeCoverHits={handleChangeBunkerCoverHits}
+      />
+
+      <ControlsGuideModal
+        open={controlsGuideOpen}
+        onClose={() => setControlsGuideOpen(false)}
       />
 
       <TransferModal

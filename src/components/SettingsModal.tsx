@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Crosshair,
   Settings,
   Shield,
@@ -18,6 +19,7 @@ import {
   type SwordQiColorId,
 } from '../data/rpg';
 import type { SaveData } from '../game/saveManager';
+import { ControlsGuideContent } from './ControlsGuideModal';
 
 interface SettingsModalProps {
   open: boolean;
@@ -27,6 +29,7 @@ interface SettingsModalProps {
   onChangeSoundEnabled: (enabled: boolean) => void;
   onChangeScreenShake: (enabled: boolean) => void;
   onChangeAutoFireToggle: (enabled: boolean) => void;
+  onChangeDoubleTapRoll: (enabled: boolean) => void;
   onChangeSwordQiColor: (colorId: SwordQiColorId) => void;
   onChangeCoverMode: (mode: BunkerCoverMode) => void;
   onChangeCoverHits: (hits: number) => void;
@@ -40,10 +43,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeSoundEnabled,
   onChangeScreenShake,
   onChangeAutoFireToggle,
+  onChangeDoubleTapRoll,
   onChangeSwordQiColor,
   onChangeCoverMode,
   onChangeCoverHits,
 }) => {
+  const [activeTab, setActiveTab] = useState<'settings' | 'guide'>('settings');
   const [hitsInput, setHitsInput] = useState<string>(
     String(saveData.bunkerCoverHits),
   );
@@ -51,6 +56,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     setHitsInput(String(saveData.bunkerCoverHits));
   }, [saveData.bunkerCoverHits]);
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab('settings');
+    }
+  }, [open]);
 
   // Allow ESC to close when opened outside battle (battle handles ESC toggle in App.tsx)
   useEffect(() => {
@@ -92,34 +103,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Antique inner gold rule */}
         <div className="pointer-events-none absolute inset-[5px] border border-[#b99652]/60" />
 
-        {/* Header */}
-        <div className="relative flex items-center justify-between px-5 py-3.5 bg-[#1e1913] text-[#f5ebd4] border-b-2 border-[#a8823c] shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Settings className="w-4.5 h-4.5 text-[#e6c473]" />
-            <div>
-              <h2 className="text-lg font-bold tracking-[0.22em] text-[#f7ebd1] leading-tight">
-                仙府設定
-              </h2>
-              <p className="text-[11px] tracking-[0.12em] text-[#cbb68a]">
-                {isBattleContext
-                  ? '戰局已暫停・調整將即時套用並自動存檔'
-                  : '所有偏好設定將自動寫入玉簡存檔'}
-              </p>
+        {/* Header + Top Tabs */}
+        <div className="relative bg-[#1e1913] text-[#f5ebd4] border-b-2 border-[#a8823c] shrink-0">
+          <div className="flex items-center justify-between px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              {activeTab === 'settings' ? (
+                <Settings className="w-4.5 h-4.5 text-[#e6c473]" />
+              ) : (
+                <BookOpen className="w-4.5 h-4.5 text-[#e6c473]" />
+              )}
+              <div>
+                <h2 className="text-lg font-bold tracking-[0.22em] text-[#f7ebd1] leading-tight">
+                  {activeTab === 'settings' ? '仙府設定' : '操作說明'}
+                </h2>
+                <p className="text-[11px] tracking-[0.12em] text-[#cbb68a]">
+                  {isBattleContext
+                    ? '戰局已暫停・調整將即時套用並自動存檔'
+                    : '所有偏好設定將自動寫入玉簡存檔'}
+                </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex items-center gap-1.5 px-3 py-1.5 border border-[#8e6e35] bg-[#2a231b] hover:bg-[#3a3024] text-[#f0dfba] text-xs font-semibold tracking-[0.14em] transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{isBattleContext ? '繼續 (ESC)' : '關閉'}</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex items-center gap-1.5 px-3 py-1.5 border border-[#8e6e35] bg-[#2a231b] hover:bg-[#3a3024] text-[#f0dfba] text-xs font-semibold tracking-[0.14em] transition-colors cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>{isBattleContext ? '繼續 (ESC)' : '關閉'}</span>
-          </button>
+          <div className="flex px-5 border-t border-[#403425]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`px-4 py-2 text-xs font-bold tracking-[0.16em] border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'settings'
+                  ? 'border-[#e8bc52] text-[#fff2d2] bg-[#2a2219]'
+                  : 'border-transparent text-[#a99674] hover:text-[#ebd8b2]'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>【仙府設定】</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('guide')}
+              className={`px-4 py-2 text-xs font-bold tracking-[0.16em] border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'guide'
+                  ? 'border-[#e8bc52] text-[#fff2d2] bg-[#2a2219]'
+                  : 'border-transparent text-[#a99674] hover:text-[#ebd8b2]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>【操作說明】</span>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable body */}
         <div className="relative overflow-y-auto px-5 py-4 space-y-4">
+          {activeTab === 'guide' ? (
+            <ControlsGuideContent />
+          ) : (
+            <>
           {/* Section 1: 音效與手感 */}
           <section className="border border-[#c5ad7e] bg-[#ece0c6] p-3.5">
             <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#c5ad7e]/80">
@@ -217,39 +265,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </h3>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#f5eedc] border border-[#cfb98e] px-3.5 py-2.5">
-              <div>
-                <div className="text-xs font-bold tracking-[0.12em] text-[#241c13]">
-                  單擊切換自動連發
+            <div className="space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#f5eedc] border border-[#cfb98e] px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-bold tracking-[0.12em] text-[#241c13]">
+                    單擊切換自動連發
+                  </div>
+                  <div className="text-[11px] text-[#6d5d46] leading-relaxed">
+                    開啟後單擊滑鼠左鍵即持續御劍連發、再次單擊停止（同時保留按住左鍵連發手感）。
+                    空白鍵為御空跳躍。
+                  </div>
                 </div>
-                <div className="text-[11px] text-[#6d5d46] leading-relaxed">
-                  開啟後單擊滑鼠左鍵即持續御劍連發、再次單擊停止（同時保留按住左鍵連發手感）。
-                  空白鍵已改為御空跳躍。
+                <div className="flex shrink-0 self-start sm:self-center border border-[#a8823c]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeAutoFireToggle(true)}
+                    className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] cursor-pointer transition-colors ${
+                      saveData.autoFireToggle
+                        ? 'bg-[#8c231c] text-[#fff6e3]'
+                        : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
+                    }`}
+                  >
+                    開啟
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeAutoFireToggle(false)}
+                    className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] border-l border-[#a8823c] cursor-pointer transition-colors ${
+                      !saveData.autoFireToggle
+                        ? 'bg-[#2a231b] text-[#f0dfba]'
+                        : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
+                    }`}
+                  >
+                    關閉
+                  </button>
                 </div>
               </div>
-              <div className="flex shrink-0 self-start sm:self-center border border-[#a8823c]">
-                <button
-                  type="button"
-                  onClick={() => onChangeAutoFireToggle(true)}
-                  className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] cursor-pointer transition-colors ${
-                    saveData.autoFireToggle
-                      ? 'bg-[#8c231c] text-[#fff6e3]'
-                      : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
-                  }`}
-                >
-                  開啟
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeAutoFireToggle(false)}
-                  className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] border-l border-[#a8823c] cursor-pointer transition-colors ${
-                    !saveData.autoFireToggle
-                      ? 'bg-[#2a231b] text-[#f0dfba]'
-                      : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
-                  }`}
-                >
-                  關閉
-                </button>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#f5eedc] border border-[#cfb98e] px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-bold tracking-[0.12em] text-[#241c13]">
+                    雙擊方向鍵禦風翻滾（秘境模式）
+                  </div>
+                  <div className="text-[11px] text-[#6d5d46] leading-relaxed">
+                    開啟後於 180 毫秒內雙擊 A / D（← / →）亦可觸發貼地無敵翻滾；關閉後僅以 Shift 觸發以防微調誤觸。
+                  </div>
+                </div>
+                <div className="flex shrink-0 self-start sm:self-center border border-[#a8823c]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeDoubleTapRoll(true)}
+                    className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] cursor-pointer transition-colors ${
+                      saveData.doubleTapRoll
+                        ? 'bg-[#8c231c] text-[#fff6e3]'
+                        : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
+                    }`}
+                  >
+                    開啟
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeDoubleTapRoll(false)}
+                    className={`px-3 py-1.5 text-xs font-bold tracking-[0.08em] border-l border-[#a8823c] cursor-pointer transition-colors ${
+                      !saveData.doubleTapRoll
+                        ? 'bg-[#2a231b] text-[#f0dfba]'
+                        : 'bg-[#ebe0c8] text-[#5c4e3b] hover:bg-[#e1d2b3]'
+                    }`}
+                  >
+                    關閉
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -423,7 +508,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-[#6a5a44] mr-1">
-                      常用預設：
+                      常用基準：
                     </span>
                     {BUNKER_COVER_HIT_PRESETS.map((preset) => (
                       <button
@@ -440,21 +525,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     ))}
                   </div>
+                  <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
+                    套用「三級耐久倍率」：小型脆物（酒桶／燈籠／松竹）0.4×、中型（茶肆／石柱／巨岩）1.0×、大型主體建築（客棧樓牆屋頂／牌坊橫匾）2.0×（以預設 5 次為例分別為 2 / 5 / 10 下擊毀）。
+                  </p>
                 </div>
               ) : (
                 <p className="text-[11px] text-[#5e4e3a] pt-1 border-t border-[#d8c7a3]">
-                  目前採用「動態血量（1.2×）」：每座掩體耐久自動隨當前關卡普通妖魔血量的
-                  1.2 倍計算，攻擊力越高破陣越快。
+                  目前採用「動態血量（1.2×）」：並依物件小／中／大型套用 0.4× / 1.0× / 2.0× 體積係數，攻擊力越高破陣越快。
                 </p>
               )}
             </div>
           </section>
+            </>
+          )}
         </div>
 
         {/* Footer */}
         <div className="relative flex items-center justify-between px-5 py-3 bg-[#e6d7b8] border-t border-[#bfa470] shrink-0">
           <div className="text-[11px] text-[#5f4e39] tracking-[0.06em]">
-            快捷鍵：A / D 移動 · Space 跳躍 · Q / E 丹藥 · ESC 暫停設定
+            快捷鍵：A/D 奔跑 · Space 跳躍 · Shift 翻滾 · 右鍵/F 五雷符 · ESC 暫停
           </div>
           <button
             type="button"

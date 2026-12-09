@@ -35,6 +35,7 @@ import {
 } from '../data/rpg';
 import { STAGES, type GameMode } from '../data/stages';
 import {
+  animateSwordsmanRig,
   applySwordsmanEquipment,
   createSwordsman,
   detectSoftwareWebGL,
@@ -52,6 +53,8 @@ export interface LastClearReward {
   stonesEarned: number;
   expEarned: number;
   levelsGained: number;
+  demolitionRate?: number;
+  demolitionBonus?: number;
 }
 
 interface CharacterHubProps {
@@ -269,24 +272,21 @@ const HeroPreview3D: React.FC<{
       rig.root.rotation.y = yawRef.current;
       outerGlowRing.rotation.z += dt * 0.18;
 
-      // Gentle breathing / robe / ponytail dynamics
-      const wind = Math.sin(elapsed * 2.6) * 0.055;
-      rig.robeLeft.rotation.z = wind * 1.1;
-      rig.robeRight.rotation.z = -wind * 0.95;
-      rig.ponytail.rotation.z = Math.sin(elapsed * 3.1) * 0.095;
-      rig.swordAura.rotation.z += dt * 2.8;
-      if (rig.taijiRibbon.visible) {
-        rig.taijiRibbon.rotation.z += dt * 3.2;
-      }
-      if (rig.backHaloOuter) {
-        rig.backHaloOuter.rotation.z += dt * 0.55;
-      }
-      if (rig.backHaloInner) {
-        rig.backHaloInner.rotation.z -= dt * 0.82;
-      }
-      const starPulse = 0.72 + Math.sin(elapsed * 4.2) * 0.08;
-      rig.hiltStar.scale.setScalar(starPulse);
-      rig.hiltStar.rotation.z = elapsed * 0.42;
+      // Gentle breathing / robe / ponytail breeze idle via shared 8-joint rig animator (1.0 scale)
+      animateSwordsmanRig(
+        rig,
+        {
+          elapsed,
+          velX: 0,
+          isAirborne: false,
+          velY: 0,
+          furyActive: false,
+          recoil: 0,
+          aimPoint: null,
+          isPreview: true,
+        },
+        dt,
+      );
 
       renderer.render(scene, camera);
       schedule();
@@ -612,6 +612,11 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
           <span>
             獲得靈石 <strong className="text-[#ffd966]">+{lastClearReward.stonesEarned}</strong>
           </span>
+          {(lastClearReward.demolitionBonus ?? 0) > 0 && (
+            <span className="px-2 py-0.5 bg-[#A83226] border border-[#f5dfa9]/60 text-[#fff0c4] text-xs font-bold">
+              拆城破陣賞 +{lastClearReward.demolitionBonus}（破壞 {Math.round((lastClearReward.demolitionRate ?? 0) * 100)}%）
+            </span>
+          )}
           <span>
             獲得經驗 <strong className="text-[#8be8c2]">+{lastClearReward.expEarned}</strong>
           </span>
