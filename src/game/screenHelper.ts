@@ -39,6 +39,17 @@ export function isMobileTouchDevice(): boolean {
   return mobileUa || (hasCoarsePointer && maxTouch > 0 && Math.min(window.innerWidth, window.innerHeight) <= 920);
 }
 
+/** 判斷是否為觸控裝置（手機或平板：navigator.maxTouchPoints > 0 或 pointer: coarse） */
+export function isTouchCapableDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const maxTouch =
+    typeof navigator !== 'undefined' ? (navigator.maxTouchPoints ?? 0) : 0;
+  const hasCoarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return maxTouch > 0 || hasCoarsePointer;
+}
+
 /** 判斷目前視窗是否為直屏（寬度小於高度） */
 export function isPortraitViewport(): boolean {
   if (typeof window === 'undefined') return false;

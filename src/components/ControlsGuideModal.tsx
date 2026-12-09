@@ -101,25 +101,31 @@ export const ControlsGuideContent: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. 行動端／觸控螢幕 */}
+      {/* 2. 平板與手機橫屏雙手觸控操控 */}
       <section className="border border-[#c5ad7e] bg-[#ece0c6] p-3.5">
         <div className="flex items-center gap-2 pb-2 mb-3 border-b border-[#c5ad7e]/80">
           <Smartphone className="w-4 h-4 text-[#8c231c]" />
           <h3 className="text-sm font-bold tracking-[0.18em] text-[#2b2217]">
-            行動裝置與觸控螢幕操控
+            平板與手機橫屏・雙手觸控操控
           </h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5">
-            <div className="font-bold text-[#2b2217] mb-1">全螢幕橫屏與拖曳連射</div>
+            <div className="font-bold text-[#2b2217] mb-1">左下圓形水墨水平搖桿</div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              單指拖曳瞄準並自動連發劍氣；點擊「全螢幕」可一鍵啟用橫屏視野與螢幕恆亮。
+              左手大拇指左右拖曳控制奔跑速度（鎖定水平軸防誤偏、離手即停）；220ms 內同方向快推兩次可直接觸發「禦風翻滾」！
             </p>
           </div>
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5">
-            <div className="font-bold text-[#2b2217] mb-1">方正硃砂快捷按鈕</div>
+            <div className="font-bold text-[#2b2217] mb-1">右指御劍瞄準 ＋ 右下「閃／雷」</div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              左下／右下配備「◀ / ▶」橫移；雙模式統一配備硃砂「閃」（禦風翻滾），秘境模式並保留安全間距配置「雷」（五雷轟頂符）。
+              右手點按或拖曳螢幕即時鎖定頭顱與妖魔連發劍氣；多點觸控獨立運作，可一邊左指移動一邊右指點擊 <strong className="text-[#8c231c]">「閃」</strong>（帶 1.6 秒冷卻圈）或 <strong className="text-[#8c231c]">「雷」</strong>（安全間距防誤觸）。
+            </p>
+          </div>
+          <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5 sm:col-span-2">
+            <div className="font-bold text-[#2b2217] mb-1">左上丹藥快捷欄・全螢幕橫屏</div>
+            <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
+              觸控裝置自動將小還丹、大還丹、暴氣散與五雷符移至畫面左上角，完整騰出左下角落給虛擬搖桿；點右上角「全螢幕」可啟用橫屏滿版與螢幕恆亮。
             </p>
           </div>
         </div>

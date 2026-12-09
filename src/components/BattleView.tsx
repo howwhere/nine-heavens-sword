@@ -39,6 +39,7 @@ import {
   BunkerBattleEngine,
   type BunkerHudMeta,
 } from '../game/bunkerBattleEngine';
+import { isTouchCapableDevice } from '../game/screenHelper';
 
 type ActiveEngineInstance = BattleEngine | BunkerBattleEngine;
 
@@ -84,6 +85,15 @@ interface ActiveFloatingText extends FloatingDamageEvent {
 }
 
 const FLOAT_LIFE_MS = 650;
+const JOYSTICK_SIZE_PX = 116;
+const JOYSTICK_KNOB_PX = 48;
+const JOYSTICK_MAX_TRAVEL_PX = (JOYSTICK_SIZE_PX - JOYSTICK_KNOB_PX) / 2; // 34px
+const JOYSTICK_DEADZONE = 0.12;
+const JOYSTICK_FLICK_THRESHOLD = 0.48;
+const JOYSTICK_FLICK_RESET = 0.22;
+const JOYSTICK_DOUBLE_FLICK_MS = 220;
+const ROLL_RING_RADIUS = 29;
+const ROLL_RING_CIRCUMFERENCE = 2 * Math.PI * ROLL_RING_RADIUS;
 
 export const BattleView: React.FC<BattleViewProps> = ({
   mode = 'tower',
@@ -226,8 +236,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const [bossBannerName, setBossBannerName] = useState<string | null>(null);
   const [allCoversBanner, setAllCoversBanner] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() =>
+    isTouchCapableDevice(),
+  );
+  const [joyKnobX, setJoyKnobX] = useState(0);
+  const [joyActive, setJoyActive] = useState(false);
   const allCoversTimerRef = useRef<number | null>(null);
   const bossBannerTimerRef = useRef<number | null>(null);
+  const joystickRef = useRef<HTMLDivElement | null>(null);
+  const joystickPointerIdRef = useRef<number | null>(null);
+  const aimPointerIdRef = useRef<number | null>(null);
+  const joyFlickRef = useRef<{
+    dir: -1 | 0 | 1;
+    lastAt: number;
+    armed: boolean;
+  }>({ dir: 0, lastAt: 0, armed: true });
 
   // Latest crosshair state updated directly from Three.js frame loop
   const crosshairRef = useRef<CrosshairTelemetry & { angle: number; scale: number }>({
@@ -651,6 +674,42 @@ export const BattleView: React.FC<BattleViewProps> = ({
   }, [paused]);
 
   const isPlaying = gameState === 'BATTLE_SCREEN';
+
+  // 動態同步觸控裝置偵測（支援平板與手機橫屏雙手觸控，非觸控桌機保持鍵鼠介面）
+  useEffect(() => {
+    const syncTouchCapability = () => {
+      setIsTouchDevice(isTouchCapableDevice());
+    };
+    syncTouchCapability();
+    const coarseMq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)')
+        : null;
+    window.addEventListener('resize', syncTouchCapability);
+    coarseMq?.addEventListener?.('change', syncTouchCapability);
+    return () => {
+      window.removeEventListener('resize', syncTouchCapability);
+      coarseMq?.removeEventListener?.('change', syncTouchCapability);
+    };
+  }, []);
+
+  // 當暫停或離開戰鬥狀態時，立即釋放所有觸控 pointerId 並將搖桿回中煞停
+  useEffect(() => {
+    if (!isPlaying || paused) {
+      joystickPointerIdRef.current = null;
+      aimPointerIdRef.current = null;
+      joyFlickRef.current.armed = true;
+      setJoyKnobX(0);
+      setJoyActive(false);
+      engineRef.current?.setTouchMoveAxis(0);
+      engineRef.current?.setTouchAimAndFire(
+        crosshairRef.current.x,
+        crosshairRef.current.y,
+        false,
+      );
+    }
+  }, [isPlaying, paused]);
+
   const bunkerBgCfg = isBunker ? getBunkerBackdropConfig(stage.id) : null;
   const bunkerBgUrl = isBunker ? getBunkerBackdropUrl(stage.id) : '';
   const bunkerBgScale = bunkerBgCfg
@@ -674,17 +733,38 @@ export const BattleView: React.FC<BattleViewProps> = ({
     Math.min(100, (hud.furyTimer / Math.max(1, hud.furyDuration)) * 100),
   );
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isPlaying || paused || e.touches.length === 0) return;
-    const t = e.touches[0];
-    engineRef.current?.setTouchAimAndFire(t.clientX, t.clientY, true);
+  // 多點觸控獨立 pointerId 瞄準與射擊（僅處理觸控／觸控筆，滑鼠仍由引擎原生事件接管）
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' || !isPlaying || paused) return;
+    if (aimPointerIdRef.current !== null && aimPointerIdRef.current !== e.pointerId) {
+      return;
+    }
+    aimPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 忽略瀏覽器不支援或已釋放的 capture
+    }
+    engineRef.current?.setTouchAimAndFire(e.clientX, e.clientY, true);
   };
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isPlaying || paused || e.touches.length === 0) return;
-    const t = e.touches[0];
-    engineRef.current?.setTouchAimAndFire(t.clientX, t.clientY, true);
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' || !isPlaying || paused) return;
+    if (aimPointerIdRef.current !== e.pointerId) return;
+    engineRef.current?.setTouchAimAndFire(e.clientX, e.clientY, true);
   };
-  const handleTouchEnd = () => {
+
+  const releaseCanvasAim = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') return;
+    if (aimPointerIdRef.current !== e.pointerId) return;
+    aimPointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // 靜默忽略
+    }
     engineRef.current?.setTouchAimAndFire(
       crosshairRef.current.x,
       crosshairRef.current.y,
@@ -692,22 +772,102 @@ export const BattleView: React.FC<BattleViewProps> = ({
     );
   };
 
-  const triggerHeal = (id: HealPotionId, e: React.MouseEvent | React.TouchEvent) => {
+  // 左下圓形水墨水平虛擬搖桿：嚴格鎖定 X 軸、12% 死區、220ms 同向快推雙擊翻滾
+  const updateJoystickFromClientX = (clientX: number) => {
+    const el = joystickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const centerX = rect.left + rect.width * 0.5;
+    const dx = clientX - centerX;
+    const rawNorm = Math.max(-1, Math.min(1, dx / JOYSTICK_MAX_TRAVEL_PX));
+    setJoyKnobX(rawNorm * JOYSTICK_MAX_TRAVEL_PX);
+
+    const absRaw = Math.abs(rawNorm);
+    const axis =
+      absRaw < JOYSTICK_DEADZONE
+        ? 0
+        : Math.sign(rawNorm) *
+          ((absRaw - JOYSTICK_DEADZONE) / (1 - JOYSTICK_DEADZONE));
+    engineRef.current?.setTouchMoveAxis(axis);
+
+    const flick = joyFlickRef.current;
+    if (absRaw < JOYSTICK_FLICK_RESET) {
+      flick.armed = true;
+    } else if (flick.armed && absRaw >= JOYSTICK_FLICK_THRESHOLD) {
+      const dir: -1 | 1 = rawNorm > 0 ? 1 : -1;
+      flick.armed = false;
+      if (runtimeSettingsRef.current.doubleTapRoll) {
+        const now = performance.now();
+        if (flick.dir === dir && now - flick.lastAt <= JOYSTICK_DOUBLE_FLICK_MS) {
+          flick.lastAt = 0;
+          engineRef.current?.triggerDodgeRoll(dir);
+        } else {
+          flick.dir = dir;
+          flick.lastAt = now;
+        }
+      }
+    }
+  };
+
+  const handleJoystickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPlaying || paused) return;
+    e.stopPropagation();
+    if (
+      joystickPointerIdRef.current !== null &&
+      joystickPointerIdRef.current !== e.pointerId
+    ) {
+      return;
+    }
+    joystickPointerIdRef.current = e.pointerId;
+    setJoyActive(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 靜默忽略
+    }
+    updateJoystickFromClientX(e.clientX);
+  };
+
+  const handleJoystickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joystickPointerIdRef.current) return;
+    e.stopPropagation();
+    if (!isPlaying || paused) return;
+    updateJoystickFromClientX(e.clientX);
+  };
+
+  const releaseJoystick = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joystickPointerIdRef.current) return;
+    e.stopPropagation();
+    joystickPointerIdRef.current = null;
+    joyFlickRef.current.armed = true;
+    setJoyKnobX(0);
+    setJoyActive(false);
+    engineRef.current?.setTouchMoveAxis(0);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // 靜默忽略
+    }
+  };
+
+  const triggerHeal = (id: HealPotionId, e: React.SyntheticEvent) => {
     e.stopPropagation();
     engineRef.current?.useHealPotion(id);
   };
-  const triggerFury = (e: React.MouseEvent | React.TouchEvent) => {
+  const triggerFury = (e: React.SyntheticEvent) => {
     e.stopPropagation();
     engineRef.current?.useFuryPotion();
   };
 
-  const triggerThunder = (e: React.MouseEvent | React.TouchEvent) => {
+  const triggerThunder = (e: React.SyntheticEvent) => {
     e.stopPropagation();
     if (isBunker && engineRef.current && 'useThunderTalisman' in engineRef.current) {
       engineRef.current.useThunderTalisman();
     }
   };
-  const triggerRoll = (e: React.MouseEvent | React.TouchEvent) => {
+  const triggerRoll = (e: React.SyntheticEvent) => {
     e.stopPropagation();
     if (!paused) {
       engineRef.current?.triggerDodgeRoll();
@@ -716,13 +876,20 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const currentRollCooldown = isBunker
     ? (bunkerMeta?.rollCooldown ?? 0)
     : (hud.rollCooldown ?? 0);
+  const currentRollMaxCooldown = isBunker
+    ? (bunkerMeta?.rollMaxCooldown ?? BUNKER_ROLL_COOLDOWN_SEC)
+    : (hud.rollMaxCooldown ?? BUNKER_ROLL_COOLDOWN_SEC);
+  const rollCooldownRatio = Math.max(
+    0,
+    Math.min(1, currentRollCooldown / Math.max(0.1, currentRollMaxCooldown)),
+  );
 
   return (
     <div
       onContextMenu={(e) => {
         if (isBunker) e.preventDefault();
       }}
-      className={`relative w-full h-full overflow-hidden bg-[#d5bc8f] ${
+      className={`battle-touch-surface relative w-full h-full overflow-hidden bg-[#d5bc8f] ${
         isPlaying && !paused ? 'cursor-none' : 'cursor-default'
       }`}
     >
@@ -757,10 +924,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
       {/* Dedicated empty Three.js WebGL mount container */}
       <div
         ref={mountRef}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        className="relative z-10 w-full h-full"
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={releaseCanvasAim}
+        onPointerCancel={releaseCanvasAim}
+        onLostPointerCapture={releaseCanvasAim}
+        className="battle-touch-surface relative z-10 w-full h-full"
       />
 
       {/* 2D HUD Canvas for Floating Damage Numbers + Precision 10px Micro Bagua Crosshair */}
@@ -859,6 +1028,141 @@ export const BattleView: React.FC<BattleViewProps> = ({
           {hud.furyTimer > 0 && (
             <div className="mt-1 px-2 py-0.5 bg-[#2a170c]/92 border border-[#ffe07a] text-[11px] font-bold tracking-[0.12em] text-[#ffe07a] tabular-nums whitespace-nowrap">
               狂靈暴氣 {hud.furyTimer.toFixed(1)}s（攻 {hud.effectiveAttack}）
+            </div>
+          )}
+
+          {/* 觸控裝置（平板／手機）：快捷丹藥與五雷符改置於左上角，完整騰出左下角給圓形虛擬搖桿 */}
+          {isPlaying && isTouchDevice && (
+            <div className="mt-2 flex items-center gap-1 p-1 bg-[rgba(26,23,20,0.84)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg battle-touch-surface">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.pointerType !== 'mouse' || e.button === 0) {
+                    triggerHeal('small_heal', e);
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.detail === 0) triggerHeal('small_heal', e);
+                }}
+                disabled={hud.potions.small_heal <= 0 || hud.hp >= hud.maxHp}
+                className={`relative w-[50px] h-[40px] px-1 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border text-left transition-colors disabled:opacity-55 ${
+                  hud.selectedHealPotion === 'small_heal'
+                    ? 'border-[#39c08b]'
+                    : 'border-[#e8bc52]/45'
+                }`}
+                aria-label="服用小還丹"
+              >
+                <div className="flex items-center justify-between text-[9px] leading-none text-[#7ce6ba]">
+                  <span className="font-bold">回50%</span>
+                  <span className="tabular-nums font-bold text-[#f5ebd4]">
+                    ×{hud.potions.small_heal}
+                  </span>
+                </div>
+                <div className="text-[10px] font-bold text-[#f5ebd4] leading-none whitespace-nowrap">
+                  小還丹
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.pointerType !== 'mouse' || e.button === 0) {
+                    triggerHeal('great_heal', e);
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.detail === 0) triggerHeal('great_heal', e);
+                }}
+                disabled={hud.potions.great_heal <= 0 || hud.hp >= hud.maxHp}
+                className={`relative w-[50px] h-[40px] px-1 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border text-left transition-colors disabled:opacity-55 ${
+                  hud.selectedHealPotion === 'great_heal'
+                    ? 'border-[#f4c856]'
+                    : 'border-[#e8bc52]/45'
+                }`}
+                aria-label="服用九轉大還丹"
+              >
+                <div className="flex items-center justify-between text-[9px] leading-none text-[#f4c856]">
+                  <span className="font-bold">全滿</span>
+                  <span className="tabular-nums font-bold text-[#f5ebd4]">
+                    ×{hud.potions.great_heal}
+                  </span>
+                </div>
+                <div className="text-[10px] font-bold text-[#f5ebd4] leading-none whitespace-nowrap">
+                  大還丹
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.pointerType !== 'mouse' || e.button === 0) {
+                    triggerFury(e);
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.detail === 0) triggerFury(e);
+                }}
+                disabled={hud.potions.fury_powder <= 0}
+                className={`relative w-[50px] h-[40px] px-1 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border text-left transition-colors disabled:opacity-55 overflow-hidden ${
+                  hud.furyTimer > 0
+                    ? 'border-[#ffe07a]'
+                    : 'border-[#e8bc52]/45'
+                }`}
+                aria-label="服用狂靈暴氣散"
+              >
+                <div className="flex items-center justify-between text-[9px] leading-none text-[#ff8b73]">
+                  <span className="font-bold">雙倍</span>
+                  <span className="tabular-nums font-bold text-[#f5ebd4]">
+                    {hud.furyTimer > 0
+                      ? `${hud.furyTimer.toFixed(1)}s`
+                      : `×${hud.potions.fury_powder}`}
+                  </span>
+                </div>
+                <div className="text-[10px] font-bold text-[#f5ebd4] leading-none whitespace-nowrap">
+                  暴氣散
+                </div>
+                {hud.furyTimer > 0 && (
+                  <div
+                    className="absolute bottom-0 left-0 h-[2px] bg-[#ffe07a]"
+                    style={{ width: `${furyPct}%` }}
+                  />
+                )}
+              </button>
+
+              {isBunker && bunkerMeta && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (e.pointerType !== 'mouse' || e.button === 0) {
+                      triggerThunder(e);
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (e.detail === 0) triggerThunder(e);
+                  }}
+                  disabled={bunkerMeta.thunderTalismans <= 0}
+                  className="relative w-[50px] h-[40px] px-1 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.92)] text-[#fdf0d2] border border-[#ffd25a]/75 text-left transition-colors disabled:opacity-50"
+                  aria-label="施放五雷轟頂符"
+                >
+                  <div className="flex items-center justify-between text-[9px] leading-none text-[#ffd859]">
+                    <span className="font-bold">清彈</span>
+                    <span className="tabular-nums font-bold text-[#fff4d4]">
+                      ×{bunkerMeta.thunderTalismans}
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-bold text-[#fff4d4] leading-none whitespace-nowrap">
+                    五雷符
+                  </div>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1081,14 +1385,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left Compact Battle Quick-Slots (safe-area aware, keeps center hero 100% clear) */}
-      {isPlaying && (
+      {/* 非觸控桌機瀏覽器：維持左下角緊湊 4/5 格丹藥與翻滾快捷欄 */}
+      {isPlaying && !isTouchDevice && (
         <div className="fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 flex items-end gap-1 p-1 bg-[rgba(26,23,20,0.84)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
           {/* 小還丹 */}
           <button
             type="button"
             onClick={(e) => triggerHeal('small_heal', e)}
-            onTouchStart={(e) => triggerHeal('small_heal', e)}
             disabled={hud.potions.small_heal <= 0 || hud.hp >= hud.maxHp}
             className={`relative w-[54px] sm:w-[56px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'small_heal'
@@ -1114,7 +1417,6 @@ export const BattleView: React.FC<BattleViewProps> = ({
           <button
             type="button"
             onClick={(e) => triggerHeal('great_heal', e)}
-            onTouchStart={(e) => triggerHeal('great_heal', e)}
             disabled={hud.potions.great_heal <= 0 || hud.hp >= hud.maxHp}
             className={`relative w-[54px] sm:w-[56px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'great_heal'
@@ -1140,7 +1442,6 @@ export const BattleView: React.FC<BattleViewProps> = ({
           <button
             type="button"
             onClick={triggerFury}
-            onTouchStart={triggerFury}
             disabled={hud.potions.fury_powder <= 0}
             className={`relative w-[54px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 overflow-hidden ${
               hud.furyTimer > 0
@@ -1173,7 +1474,6 @@ export const BattleView: React.FC<BattleViewProps> = ({
             <button
               type="button"
               onClick={triggerThunder}
-              onTouchStart={triggerThunder}
               disabled={bunkerMeta.thunderTalismans <= 0}
               className="relative w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors cursor-pointer disabled:opacity-50"
               title="五雷轟頂符：消除全場敵彈、削血小怪45%/魔王10%並震損未毀景物1耐久（滑鼠右鍵 / F / 3）"
@@ -1194,9 +1494,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
           <button
             type="button"
             onClick={triggerRoll}
-            onTouchStart={triggerRoll}
             disabled={currentRollCooldown > 0}
-            className="relative hidden md:flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
+            className="relative flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
             title={`禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D，冷卻 ${BUNKER_ROLL_COOLDOWN_SEC} 秒）`}
           >
             <div className="flex items-center justify-between gap-0.5 text-[9px] leading-none text-[#e2d2b0]">
@@ -1214,85 +1513,169 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Subtle Bottom-Right Helper Text (keeps center foreground hero 100% unobstructed) & Touch Controls (Mobile) */}
-      {isPlaying && (
+      {/* 非觸控桌機瀏覽器：右下鍵盤輔助提示列（觸控裝置完全隱藏） */}
+      {isPlaying && !isTouchDevice && (
+        <div className="pointer-events-none hidden lg:flex fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-20 px-2.5 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[10.5px] tracking-[0.06em] text-[#f5ebd4] whitespace-nowrap">
+          {isBunker
+            ? 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
+            : 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定/說明）'}
+        </div>
+      )}
+
+      {/* 觸控裝置（平板／手機）專屬：左下圓形水墨水平虛擬搖桿 ＋ 右下「閃／雷」獨立動作鍵 */}
+      {isPlaying && isTouchDevice && (
         <>
-          <div className="pointer-events-none hidden lg:flex fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-20 px-2.5 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[10.5px] tracking-[0.06em] text-[#f5ebd4] whitespace-nowrap">
-            {isBunker
-              ? 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
-              : 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定/說明）'}
+          {/* 左下角：116×116 圓形水墨羅盤水平虛擬搖桿 */}
+          <div
+            ref={joystickRef}
+            onPointerDown={handleJoystickPointerDown}
+            onPointerMove={handleJoystickPointerMove}
+            onPointerUp={releaseJoystick}
+            onPointerCancel={releaseJoystick}
+            onLostPointerCapture={releaseJoystick}
+            role="slider"
+            aria-label="左右御風移動虛擬搖桿"
+            aria-valuemin={-100}
+            aria-valuemax={100}
+            aria-valuenow={Math.round((joyKnobX / JOYSTICK_MAX_TRAVEL_PX) * 100)}
+            className="battle-touch-surface fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-30 w-[116px] h-[116px] rounded-full flex items-center justify-center pointer-events-auto cursor-auto"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(223, 201, 161, 0.24) 0%, rgba(36, 30, 24, 0.42) 72%, rgba(20, 17, 14, 0.62) 100%)',
+              border: joyActive
+                ? '1.5px solid rgba(232, 188, 82, 0.88)'
+                : '1.5px solid rgba(232, 188, 82, 0.52)',
+              boxShadow:
+                '0 8px 24px rgba(0, 0, 0, 0.42), inset 0 0 18px rgba(20, 16, 12, 0.45)',
+            }}
+          >
+            {/* 羅盤淡金內環與水平導軌線 */}
+            <div className="pointer-events-none absolute inset-[9px] rounded-full border border-[#e8bc52]/25" />
+            <div className="pointer-events-none absolute left-4 right-4 top-1/2 -translate-y-1/2 h-[2px] bg-[#e8bc52]/30" />
+            {/* 中心 12% 靜止死區小刻度 */}
+            <div className="pointer-events-none absolute w-2.5 h-2.5 rounded-full border border-[#e8bc52]/40 bg-[#1d1814]/45" />
+            {/* 左右水墨方向箭頭刻度 */}
+            <ChevronLeft className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-[#f4dfb0]/65" />
+            <ChevronRight className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-[#f4dfb0]/65" />
+
+            {/* 48×48 墨玉圓形搖桿頭（嚴格鎖定 X 軸位移，Y 恆為 0） */}
+            <div
+              className={`pointer-events-none w-12 h-12 rounded-full flex items-center justify-center ${
+                joyActive ? '' : 'transition-transform duration-100 ease-out'
+              }`}
+              style={{
+                transform: `translate3d(${joyKnobX.toFixed(1)}px, 0px, 0)`,
+                background:
+                  'radial-gradient(circle at 36% 32%, #4e635a 0%, #242e2a 55%, #121715 100%)',
+                border: joyActive
+                  ? '2px solid #f6d372'
+                  : '1.5px solid rgba(232, 188, 82, 0.78)',
+                boxShadow: joyActive
+                  ? '0 4px 14px rgba(0,0,0,0.65), 0 0 14px rgba(78, 226, 236, 0.35)'
+                  : '0 4px 12px rgba(0,0,0,0.55)',
+              }}
+            >
+              <div className="w-3 h-3 rounded-full bg-[#e8bc52]/80 shadow-[0_0_6px_rgba(232,188,82,0.65)]" />
+            </div>
           </div>
 
-          <div className="md:hidden fixed bottom-[max(3.75rem,calc(env(safe-area-inset-bottom)+3.25rem))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 flex items-center justify-between gap-2 pointer-events-none">
-            <button
-              type="button"
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                engineRef.current?.setTouchMove('left', true);
-              }}
-              onTouchEnd={(e) => {
-                e.stopPropagation();
-                engineRef.current?.setTouchMove('left', false);
-              }}
-              onMouseDown={() => engineRef.current?.setTouchMove('left', true)}
-              onMouseUp={() => engineRef.current?.setTouchMove('left', false)}
-              onMouseLeave={() => engineRef.current?.setTouchMove('left', false)}
-              className="pointer-events-auto w-14 h-14 bg-[rgba(26,23,20,0.88)] border border-[#e8bc52]/65 text-[#f5ebd4] flex items-center justify-center active:bg-[#e8bc52]/30"
-              aria-label="向左橫移"
-            >
-              <ChevronLeft className="w-7 h-7" />
-            </button>
-
-            <div className="flex items-center gap-4 pointer-events-none">
+          {/* 右下角：大型圓形「閃」翻滾鈕（64×64）＋ 秘境安全間距「雷」五雷符鈕（48×48，邊距 >= 40px） */}
+          <div className="battle-touch-surface fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-30 w-16 h-16 pointer-events-none">
+            {isBunker && bunkerMeta && (
               <button
                 type="button"
-                onPointerDown={triggerRoll}
-                onTouchStart={(e) => e.stopPropagation()}
-                disabled={currentRollCooldown > 0}
-                className="pointer-events-auto relative w-14 h-14 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-2xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
-                aria-label="禦風翻滾"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.pointerType !== 'mouse' || e.button === 0) {
+                    triggerThunder(e);
+                  }
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.detail === 0) triggerThunder(e);
+                }}
+                disabled={bunkerMeta.thunderTalismans <= 0}
+                style={{ right: '76px', bottom: '76px' }}
+                className="battle-touch-surface pointer-events-auto absolute w-12 h-12 rounded-full bg-[#8c231c]/92 border-2 border-[#ffd859] text-[#fff6da] font-brush text-2xl flex items-center justify-center active:scale-95 disabled:opacity-45 shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
+                aria-label="施放五雷轟頂符"
               >
-                閃
-                {currentRollCooldown > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 px-1 bg-[#1e150c] border border-[#f4dfba]/75 text-[9.5px] font-sans font-bold text-[#f4dfba] leading-tight tabular-nums">
-                    {currentRollCooldown.toFixed(1)}
-                  </span>
-                )}
+                雷
+                <span className="absolute -top-1 -right-1 min-w-[18px] px-1 rounded-full bg-[#1a130c] border border-[#ffd859] text-[10px] font-sans font-bold text-[#ffe27a] leading-tight text-center tabular-nums">
+                  {bunkerMeta.thunderTalismans}
+                </span>
               </button>
-              {isBunker && bunkerMeta && (
-                <button
-                  type="button"
-                  onPointerDown={triggerThunder}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  disabled={bunkerMeta.thunderTalismans <= 0}
-                  className="pointer-events-auto relative w-12 h-12 bg-[#A83226]/92 border-2 border-[#ffd859] text-[#fff6da] font-brush text-xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
-                  aria-label="施放五雷轟頂符"
-                >
-                  雷
-                  <span className="absolute -top-1.5 -right-1.5 px-1 bg-[#1e150c] border border-[#ffd859] text-[10px] font-sans font-bold text-[#ffe27a] leading-tight tabular-nums">
-                    {bunkerMeta.thunderTalismans}
-                  </span>
-                </button>
-              )}
-            </div>
+            )}
 
             <button
               type="button"
-              onTouchStart={(e) => {
+              onPointerDown={(e) => {
                 e.stopPropagation();
-                engineRef.current?.setTouchMove('right', true);
+                if (e.pointerType !== 'mouse' || e.button === 0) {
+                  triggerRoll(e);
+                }
               }}
-              onTouchEnd={(e) => {
+              onClick={(e) => {
                 e.stopPropagation();
-                engineRef.current?.setTouchMove('right', false);
+                if (e.detail === 0) triggerRoll(e);
               }}
-              onMouseDown={() => engineRef.current?.setTouchMove('right', true)}
-              onMouseUp={() => engineRef.current?.setTouchMove('right', false)}
-              onMouseLeave={() => engineRef.current?.setTouchMove('right', false)}
-              className="pointer-events-auto w-14 h-14 bg-[rgba(26,23,20,0.88)] border border-[#e8bc52]/65 text-[#f5ebd4] flex items-center justify-center active:bg-[#e8bc52]/30"
-              aria-label="向右橫移"
+              disabled={currentRollCooldown > 0}
+              className="battle-touch-surface pointer-events-auto relative w-16 h-16 rounded-full flex flex-col items-center justify-center active:scale-95 transition-transform shadow-[0_8px_22px_rgba(0,0,0,0.6)]"
+              style={{
+                background:
+                  currentRollCooldown > 0
+                    ? 'radial-gradient(circle at 38% 32%, rgba(36, 33, 29, 0.88), rgba(18, 16, 14, 0.92))'
+                    : 'radial-gradient(circle at 38% 32%, rgba(44, 62, 54, 0.94), rgba(19, 25, 22, 0.96))',
+                border:
+                  currentRollCooldown > 0
+                    ? '2px solid rgba(232, 188, 82, 0.4)'
+                    : '2px solid rgba(232, 188, 82, 0.92)',
+              }}
+              aria-label="禦風翻滾"
             >
-              <ChevronRight className="w-7 h-7" />
+              {/* 即時 1.6s 翻滾冷卻環狀 SVG 進度條 */}
+              <svg
+                viewBox="0 0 64 64"
+                className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="32"
+                  cy="32"
+                  r={ROLL_RING_RADIUS}
+                  fill="none"
+                  stroke="rgba(232, 188, 82, 0.18)"
+                  strokeWidth="3"
+                />
+                {currentRollCooldown > 0 && (
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r={ROLL_RING_RADIUS}
+                    fill="none"
+                    stroke="#4ee2ec"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeDasharray={ROLL_RING_CIRCUMFERENCE}
+                    strokeDashoffset={
+                      ROLL_RING_CIRCUMFERENCE * (1 - rollCooldownRatio)
+                    }
+                  />
+                )}
+              </svg>
+              <span
+                className={`font-brush text-[28px] leading-none ${
+                  currentRollCooldown > 0
+                    ? 'text-[#cbb98d]/75'
+                    : 'text-[#fdf2d9]'
+                }`}
+              >
+                閃
+              </span>
+              {currentRollCooldown > 0 && (
+                <span className="mt-0.5 text-[10px] font-sans font-bold text-[#aef7fc] leading-none tabular-nums">
+                  {currentRollCooldown.toFixed(1)}s
+                </span>
+              )}
             </button>
           </div>
         </>

@@ -562,6 +562,7 @@ export class BunkerBattleEngine {
   private moveRight = false;
   private touchLeft = false;
   private touchRight = false;
+  private touchMoveAxis = 0;
   private runDustAccum = 0;
 
   // 禦風翻滾狀態
@@ -579,6 +580,7 @@ export class BunkerBattleEngine {
 
   private pointerClientX = 0;
   private pointerClientY = 0;
+  private lastTouchInputAt = -9999;
   private isFiring = false;
   private autoFiring = false;
   private mouseDownAt = 0;
@@ -944,6 +946,7 @@ export class BunkerBattleEngine {
       this.moveRight = false;
       this.touchLeft = false;
       this.touchRight = false;
+      this.touchMoveAxis = 0;
       this.isFiring = false;
       this.suppressHoldUntilUp = false;
     } else {
@@ -983,9 +986,15 @@ export class BunkerBattleEngine {
     if (this.disposed || this.ended || this.paused || this.hp <= 0) return false;
     if (this.rollTimer > 0 || this.rollCooldownTimer > 0) return false;
 
-    const inputDir =
+    const digitalDir =
       (this.moveRight || this.touchRight ? 1 : 0) -
       (this.moveLeft || this.touchLeft ? 1 : 0);
+    const inputDir =
+      digitalDir !== 0
+        ? digitalDir
+        : Math.abs(this.touchMoveAxis) > 0.05
+          ? this.touchMoveAxis
+          : 0;
     const dir: -1 | 1 =
       explicitDir ??
       (inputDir !== 0 ? (inputDir > 0 ? 1 : -1) : this.lastFacingDir);
@@ -1080,15 +1089,27 @@ export class BunkerBattleEngine {
     else this.touchRight = active;
   }
 
+  public setTouchMoveAxis(axis: number): void {
+    this.touchMoveAxis = Number.isFinite(axis)
+      ? THREE.MathUtils.clamp(axis, -1, 1)
+      : 0;
+  }
+
   public setTouchAimAndFire(
     clientX: number,
     clientY: number,
     firing: boolean,
   ): void {
+    this.lastTouchInputAt = performance.now();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointerClientX = clientX - rect.left;
     this.pointerClientY = clientY - rect.top;
+    const wasFiring = this.isFiring;
     this.isFiring = firing;
+    if (!wasFiring && firing && !this.ended && !this.paused && this.fireTimer <= 0) {
+      this.updateAim();
+      this.fireSwordQi();
+    }
   }
 
   public resize(): void {
@@ -1220,12 +1241,14 @@ export class BunkerBattleEngine {
   }
 
   private onMouseMove(e: MouseEvent): void {
+    if (performance.now() - this.lastTouchInputAt < 500) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointerClientX = e.clientX - rect.left;
     this.pointerClientY = e.clientY - rect.top;
   }
 
   private onMouseDown(e: MouseEvent): void {
+    if (performance.now() - this.lastTouchInputAt < 500) return;
     if (this.ended || this.paused) return;
     if (e.button === 2) {
       e.preventDefault();
@@ -1258,6 +1281,7 @@ export class BunkerBattleEngine {
   }
 
   private onMouseUp(): void {
+    if (performance.now() - this.lastTouchInputAt < 500) return;
     if (this.autoFireToggle) {
       if (this.suppressHoldUntilUp) {
         this.suppressHoldUntilUp = false;
@@ -1280,6 +1304,9 @@ export class BunkerBattleEngine {
   private onBlur(): void {
     this.moveLeft = false;
     this.moveRight = false;
+    this.touchLeft = false;
+    this.touchRight = false;
+    this.touchMoveAxis = 0;
     this.isFiring = false;
     this.suppressHoldUntilUp = false;
   }
@@ -1514,9 +1541,13 @@ export class BunkerBattleEngine {
         this.playerVelX *= 0.45;
       }
     } else {
-      const input =
+      const digitalInput =
         (this.moveRight || this.touchRight ? 1 : 0) -
         (this.moveLeft || this.touchLeft ? 1 : 0);
+      const input =
+        Math.abs(this.touchMoveAxis) > 0.001
+          ? THREE.MathUtils.clamp(digitalInput + this.touchMoveAxis, -1, 1)
+          : digitalInput;
       if (input !== 0) {
         this.lastFacingDir = input > 0 ? 1 : -1;
       }

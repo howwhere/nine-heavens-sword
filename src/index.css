@@ -47,6 +47,14 @@
   text-orientation: upright;
 }
 
+.battle-touch-surface {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+}
+
 /* Aged brocade silk backdrop surrounding the vertical hanging scroll */
 .silk-mounting-bg {
   background-color: #211c16;

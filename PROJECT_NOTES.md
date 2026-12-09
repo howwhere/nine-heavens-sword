@@ -2,7 +2,7 @@
 
 ## 1. 專案概述與當前版本
 - **核心目標**：《三界御劍行》是一款古卷水墨風格、純前端零後端的 3D 第三人稱御劍斬妖網頁遊戲，包含直向《三界九天圖》9 層推進「九天登仙」與街機靜止掩體「秘境伏魔」雙模式，支援 Windows 雙擊單一離線 HTML 檔遊玩。
-- **當前最新版本**：`v1.5.7`（`package.json` `"version": "1.5.7"`）
+- **當前最新版本**：`v1.5.8`（`package.json` `"version": "1.5.8"`）
 - **使用技術與套件**：
   - 核心框架：`react` `^19.0.1`、`react-dom` `^19.0.1`、`typescript` `^7.0.2`、`vite` `^8.3.0`、`@vitejs/plugin-react` `^6.1.1`
   - 3D 繪圖與音效：`three` `^0.187.0`、`@types/three` `^0.187.0`、零依賴原生 Web Audio API 合成器（22 組音效）
@@ -11,10 +11,10 @@
 
 ## 2. 關鍵檔案與架構說明
 - `GAME_SPEC.md`：單一事實來源（Single Source of Truth）遊戲規格書，標註 `[LOCKED]` / `[TUNABLE]` / `[EXTENSIBLE]` 與高風險防回退清單。
-- `package.json`：專案版本號（`1.5.7`）與指令（`dev`、`build`、`build:offline`、`lint`）。
+- `package.json`：專案版本號（`1.5.8`）與指令（`dev`、`build`、`build:offline`、`lint`）。
 - `metadata.json`：AI Studio Applet 名稱與描述（《三界御劍行》，鎖定不可更名）。
 - `src/App.tsx`：七態狀態機（`MAP_SCREEN`、`BUNKER_MENU`、`CHARACTER_HUB`、`BATTLE_SCREEN`、`STAGE_CLEAR`、`GAME_OVER`、`ALL_CLEAR`）、全域存檔／音效／`doubleTapRoll`／`thunderTalismans` 同步、戰鬥中 `ESC` 暫停切換（含退出全屏 450ms 防衝突）、行動端開戰自動全螢幕鎖橫屏與直屏提示遮罩、戰鬥中 Wake Lock 螢幕恆亮與 `ControlsGuideModal` 古卷操作說明串接。
-- `src/game/screenHelper.ts`：全螢幕切換、行動端觸控偵測、`screen.orientation.lock('landscape')` 與 `navigator.wakeLock` 靜默降級工具模組。
+- `src/game/screenHelper.ts`：全螢幕切換、行動端與大平板觸控偵測（`isTouchCapableDevice`）、`screen.orientation.lock('landscape')` 與 `navigator.wakeLock` 靜默降級工具模組。
 - `src/data/stages.ts`：9 層關卡設定、界域主題與 AI 行為定義。
 - `src/data/rpg.ts`：武器／裝甲／丹藥表、1.5× 登塔成長公式、飛空與移速分檔、雙模式靈石掉落（登塔 2~4／魔王 12；秘境 40% 噴 1~3）、雙模式統一禦風翻滾常數（`HERO_ROLL_*`、`1.6s` 冷卻）與頭顱要害判定常數（`HEADSHOT_TOP_RATIO = 0.28`、`HEADSHOT_DAMAGE_MULT = 1.5`）、秘境伏魔動態裸裝公式與三級耐久倍率（`BUNKER_COVER_TIER_MULT`: 0.4×/1.0×/2.0×）、五雷符（`200` 石單價／上限 `5`）／三才散射／拆城破陣賞＋**夷為平地賞**（`BUNKER_FULL_CLEAR_STONE_BONUS_BASE = 20`）／過關折半自動拆靈石常數（`BUNKER_AUTO_CLEAR_STONES_BY_TIER`）、6 種劍氣色彩與 `doubleTapRoll`。
 - `src/data/bunkerBackdrops.ts`：九天登仙 9 關 `.jfif`（`0.85` 壓暗）與秘境伏魔 3 界留白底圖（`bg_human` / `bg_spirit` / `bg_immortal`，`BUNKER_BACKDROP_BRIGHTNESS = 0.92`）。
@@ -22,10 +22,10 @@
 - `src/game/audio.ts`：純 Web Audio API 合成音效引擎（22 組音效，含 `playThunderTalisman`、`playDodgeRoll`、`playBulletParry`、`playPickupCollect`、`playBuildingCollapse(tier)` 分級多層次轟隆崩塌聲，噪訊緩衝 `1.0s`）。
 - `src/game/models.ts` / `src/game/heroSprite.ts`：**8 關節動態水墨「玄白交錯・勁裝劍修」**（`buildSwordsmanRig`、`animateSwordsmanRig`、3D Socket 換裝）、九關高對比敵人（含 `bodyHeight` 實測軀幹高度）、霓虹拖尾妖氣彈與第 9 關魔王**霸體魔彈**雙交叉立體護環（`isUnblockable`）。
 - `src/game/bunkerModels.ts`：載入 `src/assets/bunker/` 7 張物件圖與四邊泛洪自動去背（`loadCutoutInkTexture`）、**2.5D 立體箱體 `BoxGeometry`**（`+Z` 獨立貼圖支援透明破洞：建物與巨岩維持 `384×384`，小型物件 `barrel`/`lantern`/`pine_bamboo` 最佳化為 `256×256` 並按 `texScale` 等比縮放裂紋破洞筆刷、`+X/-X/+Y` 水墨暗木／青石材質、`-Z/-Y` 隱藏保留遠山透視、全 `MeshStandardMaterial` 支援閃光）、**屋簷 Z 軸前凸層次與軒簷／牆頂陰影**、**底部濃墨接地影 `contactShadow` 與 `source-atop` 15% 底部暗部 AO 漸層**、**4 套校準 16 處 2.5D 立體街景版型**（含 50% 水平鏡像與 `2～3` 座「藏寶微光」）、地基水平裁切平面 `clipPlane`、蜘蛛網龜裂與 `destination-out` 透明破洞、地面雜物 `1.6s` 後 `.dispose()`。
-- `src/game/battleEngine.ts`：「九天登仙」3D 推進戰鬥引擎（原版玩法與背景 100% 保留，升級套用 8 關節主角、敵彈 `0.75×` 減速、雙模式統一地面禦風翻滾、全身圓柱受擊判定與頂部 28% 要害 `1.5×` 重擊、第 9 關魔王主動走位＋不可劈散霸體魔彈＋半血五連斜掃彈幕）。
-- `src/game/bunkerBattleEngine.ts`：「秘境伏魔」《荒野大鏢客》街機引擎（`localClippingEnabled` 0.65s 切底震顫沉降、非致命受擊 0.10s 微震顫＋閃白＋小物件彈跳、0.12s/0.24s 三段階梯連鎖倒塌、30 怪 6 波三兵種、敵彈 `0.75×`＋火罐 `0.80×` 減速、建築動態狙擊綁定與塌樓即時轉 `runner`、**僅「藏寶微光」建物半血 100% 必噴戰術法寶**、全毀 18% 噴靈石/天雷符、全身判定＋要害 `1.5×` 重擊、第 9 關魔王主動走位＋霸體魔彈＋五連斜掃彈幕、過關剩餘建物連鎖震垮噴靈石、五雷清場符、劍氣劈彈、禦風翻滾、`≥80%` 拆城破陣賞與 `100%` 夷為平地賞）。
-- `src/components/ControlsGuideModal.tsx` & `src/components/SettingsModal.tsx`：古卷雙頁籤設定／操作說明面板（PC 鍵鼠／手機觸控全螢幕／要害重擊／第 9 關魔王霸體彈／16 處秘境街景指南）與 `doubleTapRoll` 開關。
-- `src/components/ScrollMap.tsx` / `src/components/BunkerStageMenu.tsx` / `src/components/CharacterHub.tsx` / `src/components/BattleView.tsx`：雙模式地圖與選單（含「全螢幕／退出全屏」與「操作說明」入口）、洞府 1.0× 8 關節預覽、戰鬥 Safe Area 適配／`headshot` 要害浮字／雙模式統一「閃」鈕與 `gap-4` 防誤觸五雷符／右鍵攔截。
+- `src/game/battleEngine.ts`：「九天登仙」3D 推進戰鬥引擎（原版玩法與背景 100% 保留，升級套用 8 關節主角、敵彈 `0.75×` 減速、雙模式統一地面禦風翻滾、類比水平觸控軸 `setTouchMoveAxis`、觸控後 500ms 合成滑鼠過濾、全身圓柱受擊判定與頂部 28% 要害 `1.5×` 重擊、第 9 關魔王主動走位＋不可劈散霸體魔彈＋半血五連斜掃彈幕）。
+- `src/game/bunkerBattleEngine.ts`：「秘境伏魔」《荒野大鏢客》街機引擎（`localClippingEnabled` 0.65s 切底震顫沉降、非致命受擊 0.10s 微震顫＋閃白＋小物件彈跳、0.12s/0.24s 三段階梯連鎖倒塌、30 怪 6 波三兵種、敵彈 `0.75×`＋火罐 `0.80×` 減速、建築動態狙擊綁定與塌樓即時轉 `runner`、**僅「藏寶微光」建物半血 100% 必噴戰術法寶**、全毀 18% 噴靈石/天雷符、類比水平觸控軸 `setTouchMoveAxis`、觸控後 500ms 合成滑鼠過濾、全身判定＋要害 `1.5×` 重擊、第 9 關魔王主動走位＋霸體魔彈＋五連斜掃彈幕、過關剩餘建物連鎖震垮噴靈石、五雷清場符、劍氣劈彈、禦風翻滾、`≥80%` 拆城破陣賞與 `100%` 夷為平地賞）。
+- `src/components/ControlsGuideModal.tsx` & `src/components/SettingsModal.tsx`：古卷雙頁籤設定／操作說明面板（PC 鍵鼠／平板手機雙手觸控與水平搖桿／要害重擊／第 9 關魔王霸體彈／16 處秘境街景指南）與 `doubleTapRoll` 開關。
+- `src/components/ScrollMap.tsx` / `src/components/BunkerStageMenu.tsx` / `src/components/CharacterHub.tsx` / `src/components/BattleView.tsx`：雙模式地圖與選單（含「全螢幕／退出全屏」與「操作說明」入口）、洞府 1.0× 8 關節預覽、戰鬥 Safe Area 適配／`headshot` 要害浮字／觸控裝置專屬「左下 116px 圓形水平搖桿＋右下 64px 閃（帶冷卻環）＆ 48px 安全間距雷＋左上丹藥快捷欄＋`pointerId` 多點觸控隔離」與非觸控桌機純鍵鼠介面。
 - `scripts/build-offline.mjs` & `打包離線版.bat`：Windows 單檔離線 HTML 打包腳本（自動將 `src/assets/bunker/` 等靜態資源轉 Data URI 內嵌，確保 `file://` 不破圖）。
 - `.github/workflows/build-offline.yml`：推送 `main` / `master` 時以 Node.js 24 自動打包，更新固定標籤 `latest-offline` 之 Release 附件並保留 30 天 Artifacts。
 
@@ -53,6 +53,7 @@
 - **[工作區無 `.git` 目錄]**：AI Studio 容器內未初始化 git repository → **[解決方案]**：切勿於終端執行 `git` 指令，改由使用者透過 Sync to GitHub 介面搭配提供的中文 Commit Message 推送。
 
 ## 5. 版本更迭與中文 Commit 紀錄 (Version History)
+- **v1.5.8**（2026-12-09）：`升級平板與手機橫屏雙手觸控操作：實作左下圓形水墨水平虛擬搖桿、右下 64px 閃與安全間距 48px 雷、左上快捷欄及 pointerId 多點觸控隔離` — 新增 `isTouchCapableDevice()` 偵測具備觸控螢幕之平板與手機（`navigator.maxTouchPoints > 0` 或 `pointer: coarse`），非觸控桌機完整維持純鍵鼠 UI；雙模式戰鬥引擎新增 `setTouchMoveAxis(-1..1)` 類比橫移輸入與觸控後 500ms 合成滑鼠過濾並支援點按瞬間首發劍氣；`BattleView.tsx` 實作左下角 `116×116` 圓形水墨羅盤水平虛擬搖桿（`48×48` 墨玉頭嚴格鎖定 X 軸、12% 死區、離手即停、`220ms` 同向快推雙擊觸發翻滾）、右下角 `64×64` 圓形「閃」翻滾鈕（內建即時 `1.6s` 環狀 SVG 冷卻圈）與左上方邊距 `>= 40px` 防誤觸 `48×48` 圓形「雷」五雷符鈕，並將觸控裝置丹藥與五雷符快捷欄移至左上角狀態列正下方；全戰鬥區採用 `PointerEvent` + `pointerId` 獨立捕捉隔離左指移動、右指瞄準連射與技能點擊，搭配 CSS `touch-action: none` 與 `user-select: none` 抑制縮放／下拉重整／文字選取手勢。
 - **v1.5.7**（2026-12-09）：`重構第 9 關魔王戰霸體魔彈與五連彈幕、新增全螢幕與行動端橫屏適配及 Wake Lock，並升級秘境 16 處 2.5D 立體街景版型與藏寶微光必掉機制` — 延續並納入 v1.5.6 全身圓柱受擊判定（頂部 28% 要害 1.5 倍 `要害 -XX` 重擊）與雙模式統一地面禦風翻滾（完全移除跳躍，行動端統一為「閃」鈕並於秘境拉大至 `gap-4` 防誤觸五雷符）；重構雙模式第 9 關大魔王「九天魔尊」：主動左右遊走閃避、霸體魔彈（`unblockable: true` 加裝暗金深紫交叉外環、不可被普通劍氣劈散）、真角度 `-18°/0°/+18°` 三連齊射與半血第二階段 5 連漸進斜掃彈幕；新增 `screenHelper.ts` 與全域全螢幕切換按鈕、桌機 `ESC` 退出全屏防設定衝突鎖、行動端開戰自動全螢幕鎖橫屏、直屏引導遮罩（Zero CSS rotation）、`100dvh` ＆ `env(safe-area-inset-*)` Safe Area 及戰鬥 Wake Lock；秘境升級為 4 套校準 16 處 2.5D 立體街景版型（含 50% 鏡像與小型道具 `256×256` 畫布最佳化），且明確限定僅具金翠「藏寶微光」之建築於半血時 100% 掉落戰術法寶。
 - **v1.5.5**（2026-12-09）：`升級秘境伏魔建築為 2.5D 立體箱體與屋簷前凸層次，新增濃墨接地影、底部暗部漸層與受擊微震顫閃白彈跳回饋` — 將秘境建築與景物全面從零厚度平面升級為 `THREE.BoxGeometry` 2.5D 立體箱體（大 `0.48～0.55`／中 `0.36～0.42`／小 `0.28～0.30`／松竹 `0.08`），`+X/-X/+Y` 配水墨暗木與青石側面材質、`+Z` 保留 `384×384` 透明破洞貼圖、`-Z/-Y` 隱藏保留遠山透視；客棧二樓／飛簷、牌坊橫匾與茶肆屋頂 Z 軸向前凸出，加上軒簷底影與下方牆頂陰影並前移狙擊點避免穿模；新增共用濃墨接地影（隨倒塌／淡出縮放消失）與 `source-atop` 底部 15% 暗墨 AO 漸層；實作以地面為支點之受擊 **`0.10s`** 微震顫＋`2°` 向後仰傾、**`0.08s`** 暖白 `0xfff0d4` `emissive` 正側面閃光，以及酒桶／石燈籠／巨岩 `+0.045` 垂直彈跳回饋。
 - **v1.5.4**（2026-12-09）：`下修雙模式敵彈飛速、實作秘境每關隨機 6～10 座建築與藏寶微光、兩階段掉寶、過關連鎖崩塌噴石及夷為平地賞` — 雙模式敵方妖氣彈飛速統一降為 `0.75×`（減慢 25%，壽命延至 `6.5s`）且秘境妖火罐飛行同步減速 20%（`0.80×`）；重構 `buildDestructibleLayout` 為三層景深抽籤（每關隨機 6～10 座不重疊建築，支援重複抽取、水平鏡像 `flipX`、`±8%` 尺寸微調與 `2～3` 座金翠「藏寶微光」微粒閃爍）；狙擊怪改為依現存建物動態綁定座標，建物倒塌或全毀瞬間即時解除定點並轉為 `runner` 衝刺怪；實作兩階段打物掉寶（半血 `≤ 50%` 掉落 `甘露果`／`三才散射訣`，藏寶微光 100% 必掉；徹底崩塌僅以 18% 掉 `靈石袋`／`天雷符卷`）；過關瞬間剩餘建物自下而上每層 `0.10s`（上界 `1.15s`）連鎖震垮並噴出折半靈石自動吸取（音效節流 `0.16s`），若戰中手動拆毀 100% 額外頒發「夷為平地賞」。
