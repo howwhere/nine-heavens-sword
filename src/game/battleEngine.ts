@@ -68,6 +68,7 @@ export interface BattlePlayerLoadout {
   qiWidthLevel: 1 | 2 | 3 | 4 | 5;
   potions: Record<PotionId, number>;
   selectedHealPotion: HealPotionId;
+  thunderTalismans: number;
   runtimeSettings?: BattleRuntimeSettings;
 }
 
@@ -135,6 +136,7 @@ export interface BattleEngineCallbacks {
   onFloatingText: (ev: FloatingDamageEvent) => void;
   onExpGain: (amount: number) => void;
   onPotionConsumed: (potionId: PotionId) => void;
+  onThunderTalismanChange?: (remaining: number) => void;
 }
 
 interface ActiveEnemy {

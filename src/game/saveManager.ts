@@ -3,6 +3,8 @@ import {
   BUNKER_COVER_DEFAULT_HITS,
   BUNKER_COVER_MAX_HITS,
   BUNKER_COVER_MIN_HITS,
+  BUNKER_THUNDER_INIT,
+  BUNKER_THUNDER_MAX,
   VALID_SWORD_QI_COLOR_IDS,
   WEAPONS,
   type ArmorId,
@@ -38,6 +40,7 @@ export interface SaveData {
   equippedArmor: ArmorId;
   potions: Record<PotionId, number>;
   selectedHealPotion: HealPotionId;
+  thunderTalismans: number; // 五雷轟頂符全局持久化庫存（初始 2 張、上限 5 張）
   soundEnabled: boolean; // 全域音效開關（預設開啟）
   screenShake: boolean; // 受擊鏡頭震動開關（預設開啟）
   autoFireToggle: boolean; // 單擊切換自動連發（預設關閉）
@@ -114,6 +117,7 @@ export function createDefaultSave(): SaveData {
       fury_powder: 0,
     },
     selectedHealPotion: 'small_heal',
+    thunderTalismans: BUNKER_THUNDER_INIT,
     soundEnabled: true,
     screenShake: true,
     autoFireToggle: false,
@@ -234,6 +238,12 @@ export function sanitizeSaveData(raw: unknown): SaveData {
       fury_powder: clampInt(rawPotions.fury_powder, 0, 999, 0),
     },
     selectedHealPotion,
+    thunderTalismans: clampInt(
+      obj.thunderTalismans,
+      0,
+      BUNKER_THUNDER_MAX,
+      BUNKER_THUNDER_INIT,
+    ),
     soundEnabled,
     screenShake,
     autoFireToggle,

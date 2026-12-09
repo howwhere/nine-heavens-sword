@@ -15,6 +15,8 @@ import {
   ATTACK_PER_STAT_POINT,
   BASE_PLAYER_ATTACK,
   BASE_PLAYER_HP,
+  BUNKER_THUNDER_MAX,
+  BUNKER_THUNDER_SHOP_COST,
   HP_PER_STAT_POINT,
   POTIONS,
   QI_WIDTH_SPECS,
@@ -75,6 +77,7 @@ interface CharacterHubProps {
   onBuyWeapon: (id: WeaponId) => void;
   onBuyArmor: (id: ArmorId) => void;
   onBuyPotion: (id: PotionId, qty: number) => void;
+  onBuyThunderTalisman: () => void;
   onOpenTransfer: () => void;
 }
 
@@ -427,6 +430,7 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
   onBuyWeapon,
   onBuyArmor,
   onBuyPotion,
+  onBuyThunderTalisman,
   onOpenTransfer,
 }) => {
   const [tab, setTab] = useState<HubTab>('stats');
@@ -1080,7 +1084,7 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                     點擊回血丹可設為 Q / 1 優先服用
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   {POTIONS.map((p) => {
                     const count = saveData.potions[p.id];
                     const isPrimaryHeal =
@@ -1129,6 +1133,27 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                       </div>
                     );
                   })}
+
+                  <div className="p-3 border bg-[#f4ead2] text-[#1E1B18] border-[#8c231c]/45">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-[13px] text-[#8c231c]">
+                        五雷轟頂符
+                      </span>
+                      <span
+                        className={`text-sm font-black tabular-nums ${
+                          saveData.thunderTalismans > 0
+                            ? 'text-[#8c231c]'
+                            : 'opacity-45'
+                        }`}
+                      >
+                        ×{saveData.thunderTalismans} / {BUNKER_THUNDER_MAX}
+                      </span>
+                    </div>
+                    <div className="text-[11px] mt-1 flex items-center justify-between text-[#5b4d3b]">
+                      <span>右鍵 / F / 3</span>
+                      <span className="text-[#8a5d1c] font-semibold">秘境清場</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1145,7 +1170,7 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                   [
                     { id: 'weapon' as const, label: '武器類' },
                     { id: 'armor' as const, label: '裝甲類' },
-                    { id: 'potion' as const, label: '藥水類' },
+                    { id: 'potion' as const, label: '丹藥符籙' },
                   ]
                 ).map((sub) => (
                   <button
@@ -1331,9 +1356,9 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
               </div>
             )}
 
-            {/* 藥水類 */}
+            {/* 丹藥與符籙 */}
             {shopSubTab === 'potion' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {POTIONS.map((p) => {
                   const count = saveData.potions[p.id];
                   const canAfford1 = saveData.spiritStones >= p.cost;
@@ -1396,6 +1421,62 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
                     </div>
                   );
                 })}
+
+                {/* 秘境符籙：五雷轟頂符（200 靈石／張，全局持久化上限 5 張） */}
+                {(() => {
+                  const held = saveData.thunderTalismans;
+                  const isMax = held >= BUNKER_THUNDER_MAX;
+                  const canAfford = saveData.spiritStones >= BUNKER_THUNDER_SHOP_COST;
+                  return (
+                    <div className="p-4 bg-[#f3e4c5] border-2 border-[#8c231c]/65 flex flex-col justify-between gap-3">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-3.5 h-3.5 border border-[#1e1812]/55 shrink-0"
+                              style={{ backgroundColor: '#d99b1e' }}
+                            />
+                            <h3 className="font-bold text-base text-[#8c231c] tracking-[0.1em]">
+                              五雷轟頂符
+                            </h3>
+                          </div>
+                          <span className="text-xs font-bold text-[#8c231c] tabular-nums whitespace-nowrap">
+                            {BUNKER_THUNDER_SHOP_COST} 靈石 / 張
+                          </span>
+                        </div>
+                        <div className="mt-1.5 text-[11.5px] font-semibold text-[#5a4526] flex items-center justify-between tabular-nums">
+                          <span>秘境快捷：右鍵 / F / 3</span>
+                          <span className={isMax ? 'text-[#8c231c] font-bold' : ''}>
+                            已持有 ×{held} / {BUNKER_THUNDER_MAX}
+                            {isMax ? '（已滿）' : ''}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-xs text-[#4f4436] leading-relaxed">
+                          引動九霄神雷：100% 消除全場敵方妖氣彈，固定削減小怪 45% 最大氣血（第 9 關魔王 10%），並震損全場未毀景物 1 次耐久。跨關持久化保存，過關不自動補滿。
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isMax || !canAfford}
+                          onClick={() => {
+                            onBuyThunderTalisman();
+                            soundEngine.playPurchase();
+                            flashToast('購得 五雷轟頂符 ×1');
+                          }}
+                          className="vermilion-brush-btn px-4 py-1.5 text-xs font-bold tracking-[0.12em] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {isMax
+                            ? '已達上限'
+                            : canAfford
+                              ? `買 ×1（${BUNKER_THUNDER_SHOP_COST} 靈石）`
+                              : '靈石不足'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </section>

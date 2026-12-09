@@ -308,7 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     雙擊方向鍵禦風翻滾（秘境模式）
                   </div>
                   <div className="text-[11px] text-[#6d5d46] leading-relaxed">
-                    開啟後於 180 毫秒內雙擊 A / D（← / →）亦可觸發貼地無敵翻滾；關閉後僅以 Shift 觸發以防微調誤觸。
+                    開啟後於 180 毫秒內雙擊 A / D（← / →）亦可觸發貼地無敵翻滾；關閉後僅以空白鍵 / Shift 觸發以防微調誤觸。
                   </div>
                 </div>
                 <div className="flex shrink-0 self-start sm:self-center border border-[#a8823c]">
@@ -543,7 +543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Footer */}
         <div className="relative flex items-center justify-between px-5 py-3 bg-[#e6d7b8] border-t border-[#bfa470] shrink-0">
           <div className="text-[11px] text-[#5f4e39] tracking-[0.06em]">
-            快捷鍵：A/D 奔跑 · Space 跳躍 · Shift 翻滾 · 右鍵/F 五雷符 · ESC 暫停
+            快捷鍵：A/D 奔跑 · Space 跳躍(登塔)/翻滾(秘境) · Shift 翻滾 · 右鍵/F 五雷符 · ESC 暫停
           </div>
           <button
             type="button"

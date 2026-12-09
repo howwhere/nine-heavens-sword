@@ -246,7 +246,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
                 九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野可破壞古街建築</strong>（雙層客棧、牌坊、茶肆、酒桶、松竹、巨岩與石燈籠共{' '}
                 <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>），毀掉一樓或石柱將觸發連鎖傾塌！
-                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、打物掉寶（三才散射／甘露／天雷符）、Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；破壞率達 80% 再贈「拆城破陣賞」。
+                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、打物掉寶（三才散射／甘露／天雷符）、空白鍵／Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；破壞率達 80% 再贈「拆城破陣賞」。
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">

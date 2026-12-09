@@ -11,7 +11,6 @@ import {
   BUNKER_COVER_COUNT,
   BUNKER_COVER_DEFAULT_HITS,
   BUNKER_ROLL_COOLDOWN_SEC,
-  BUNKER_THUNDER_INIT,
   BUNKER_THUNDER_MAX,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
@@ -71,6 +70,7 @@ interface BattleViewProps {
   onGameOver: (killed: number, total: number) => void;
   onExpGain: (amount: number) => void;
   onPotionConsumed: (potionId: PotionId) => void;
+  onThunderTalismanChange?: (remaining: number) => void;
   onRetryStage: () => void;
   onRestartAll: () => void;
   totalSlainAllStages: number;
@@ -105,6 +105,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   onGameOver,
   onExpGain,
   onPotionConsumed,
+  onThunderTalismanChange,
   onRetryStage,
   onRestartAll,
   totalSlainAllStages,
@@ -121,12 +122,14 @@ export const BattleView: React.FC<BattleViewProps> = ({
     onGameOver,
     onExpGain,
     onPotionConsumed,
+    onThunderTalismanChange,
   });
   callbacksRef.current = {
     onStageClear,
     onGameOver,
     onExpGain,
     onPotionConsumed,
+    onThunderTalismanChange,
   };
 
   const loadoutRef = useRef(loadout);
@@ -195,7 +198,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
           coverMode: bunkerCoverMode,
           coverHits: bunkerCoverHits,
           breakVulnTimer: 0,
-          thunderTalismans: BUNKER_THUNDER_INIT,
+          thunderTalismans: Math.max(
+            0,
+            Math.min(BUNKER_THUNDER_MAX, loadout.thunderTalismans),
+          ),
           thunderMax: BUNKER_THUNDER_MAX,
           tripleShotTimer: 0,
           rollCooldown: 0,
@@ -499,6 +505,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
       onGameOver: (killed, total) => callbacksRef.current.onGameOver(killed, total),
       onExpGain: (amount) => callbacksRef.current.onExpGain(amount),
       onPotionConsumed: (pid) => callbacksRef.current.onPotionConsumed(pid),
+      onThunderTalismanChange: (remaining) =>
+        callbacksRef.current.onThunderTalismanChange?.(remaining),
       onFloatingText: (ev) => {
         const list = floatingTextsRef.current;
         if (list.length >= 48) list.shift();
@@ -1106,7 +1114,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 onTouchStart={triggerThunder}
                 disabled={bunkerMeta.thunderTalismans <= 0}
                 className="relative w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors cursor-pointer disabled:opacity-50"
-                title="五雷轟頂符：消除全場敵彈、全體重傷並震裂建築（滑鼠右鍵 / F / 3）"
+                title="五雷轟頂符：消除全場敵彈、削血小怪45%/魔王10%並震損未毀景物1耐久（滑鼠右鍵 / F / 3）"
               >
                 <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#f5dba0]">
                   <span className="font-bold text-[#ffd859]">右/F</span>
@@ -1125,7 +1133,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 onTouchStart={triggerRoll}
                 disabled={bunkerMeta.rollCooldown > 0}
                 className="relative hidden md:flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
-                title="禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D）"
+                title={`禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D，冷卻 ${BUNKER_ROLL_COOLDOWN_SEC} 秒）`}
               >
                 <div className="flex items-center justify-between gap-0.5 text-[9px] leading-none text-[#e2d2b0]">
                   <span className="font-bold text-[#8be8c2]">空白</span>

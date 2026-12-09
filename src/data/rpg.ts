@@ -420,15 +420,26 @@ export function rollEnemyExp(isBoss: boolean): number {
 }
 
 export function rollEnemyStoneDrop(
-  stageId: number,
+  _stageId: number,
   isBoss: boolean,
 ): { particleCount: number; totalStones: number } {
-  const particleCount = isBoss ? 18 : 8 + Math.floor(Math.random() * 11); // 8 ~ 18
-  const stageMul = 1 + (Math.max(1, stageId) - 1) * 0.34;
-  const totalStones = isBoss
-    ? Math.round(160 * stageMul)
-    : Math.max(8, Math.round((9 + Math.random() * 8) * stageMul));
-  return { particleCount, totalStones };
+  const totalStones = isBoss ? 12 : 2 + Math.floor(Math.random() * 3); // 小怪 2~4、魔王固定 12
+  return { particleCount: totalStones, totalStones };
+}
+
+/** 秘境伏魔靈石掉落：普通妖魔 40% 機率噴 1~3 顆（60% 不掉），魔王固定 12 顆 */
+export function rollBunkerEnemyStoneDrop(isBoss: boolean): {
+  particleCount: number;
+  totalStones: number;
+} {
+  if (isBoss) {
+    return { particleCount: 12, totalStones: 12 };
+  }
+  if (Math.random() >= 0.4) {
+    return { particleCount: 0, totalStones: 0 };
+  }
+  const totalStones = 1 + Math.floor(Math.random() * 3); // 1 ~ 3
+  return { particleCount: totalStones, totalStones };
 }
 
 /** 敵人基礎移動速度（原第1關 4.5 降速 2 倍為 2.25）與每關 +10% 成長率 */
@@ -529,10 +540,12 @@ export function getScaledCoverDurability(
 }
 
 export const BUNKER_TRIPLE_SHOT_SEC = 8.0; // 三才散射訣持續秒數
-export const BUNKER_THUNDER_INIT = 2; // 秘境開局內建五雷轟頂符張數
+export const BUNKER_THUNDER_INIT = 2; // 初始／洗髓後五雷轟頂符張數
 export const BUNKER_THUNDER_MAX = 5; // 五雷轟頂符攜帶上限
+export const BUNKER_THUNDER_SHOP_COST = 200; // 洞府仙坊五雷轟頂符單價（靈石）
+export const BUNKER_THUNDER_STONE_BAG = 10; // 秘境打物掉寶靈石袋固定獲得靈石
 export const BUNKER_ROLL_INVULN_SEC = 0.35; // 禦風翻滾無敵時間（秒）
-export const BUNKER_ROLL_COOLDOWN_SEC = 1.1; // 禦風翻滾冷卻（秒）
+export const BUNKER_ROLL_COOLDOWN_SEC = 1.6; // 禦風翻滾冷卻（秒）
 export const BUNKER_DOUBLE_TAP_MS = 180; // 雙擊方向鍵觸發翻滾視窗（毫秒）
 export const BUNKER_DEMOLITION_RATIO = 0.8; // 拆城破陣賞需求破壞率（80%）
 export const BUNKER_DEMOLITION_STONE_BONUS_BASE = 24; // 拆城破陣賞基礎額外靈石

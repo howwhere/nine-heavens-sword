@@ -68,7 +68,7 @@ export const ControlsGuideContent: React.FC = () => {
               </div>
             </div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              貼地前滾翻閃避並拖出 3 道水墨殘影，附帶 <strong className="text-[#8c231c]">0.35 秒無敵幀</strong>（冷卻 1.1 秒），可於仙府設定開關雙擊觸發。
+              貼地前滾翻閃避並拖出 3 道水墨殘影，附帶 <strong className="text-[#8c231c]">0.35 秒無敵幀</strong>（冷卻 1.6 秒），可於仙府設定開關雙擊觸發。
             </p>
           </div>
 
@@ -81,7 +81,7 @@ export const ControlsGuideContent: React.FC = () => {
               </div>
             </div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              引動九霄神雷清場：消除全場敵彈、重創全體妖魔，並大範圍震裂所有未毀建築。
+              引動九霄神雷：100% 消除全場敵彈，固定削減小怪 45% 最大氣血（魔王 10%），並震損全場未毀景物 1 次耐久；庫存跨關持久化（上限 5 張，可於仙坊以 200 靈石購得）。
             </p>
           </div>
 
@@ -144,9 +144,9 @@ export const ControlsGuideContent: React.FC = () => {
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
             <strong className="text-[#231b13]">打物掉寶即時吸取：</strong>
             擊毀建物或街面道具機率掉出法寶落於前景地面，橫移接觸即吸取：
-            <span className="text-[#0c6c78] font-bold"> 三才散射訣</span>（8 秒三向劍氣）、
+            <span className="text-[#0c6c78] font-bold"> 三才散射訣</span>（8 秒三向劍氣，側翼 60% 傷害）、
             <span className="text-[#217a4d] font-bold"> 甘露果</span>（回復 25% 氣血）、
-            <span className="text-[#9e6910] font-bold"> 靈石袋</span> 與
+            <span className="text-[#9e6910] font-bold"> 靈石袋</span>（+10 靈石）與
             <span className="text-[#8c231c] font-bold"> 天雷符卷</span>（+1 五雷轟頂符）。
           </li>
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">

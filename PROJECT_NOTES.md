@@ -2,7 +2,7 @@
 
 ## 1. 專案概述與當前版本
 - **核心目標**：《三界御劍行》是一款古卷水墨風格、純前端零後端的 3D 第三人稱御劍斬妖網頁遊戲，包含直向《三界九天圖》9 層推進「九天登仙」與街機靜止掩體「秘境伏魔」雙模式，支援 Windows 雙擊單一離線 HTML 檔遊玩。
-- **當前最新版本**：`v1.5.1`（`package.json` `"version": "1.5.1"`）
+- **當前最新版本**：`v1.5.2`（`package.json` `"version": "1.5.2"`）
 - **使用技術與套件**：
   - 核心框架：`react` `^19.0.1`、`react-dom` `^19.0.1`、`typescript` `^7.0.2`、`vite` `^8.3.0`、`@vitejs/plugin-react` `^6.1.1`
   - 3D 繪圖與音效：`three` `^0.187.0`、`@types/three` `^0.187.0`、零依賴原生 Web Audio API 合成器（22 組音效）
@@ -11,13 +11,13 @@
 
 ## 2. 關鍵檔案與架構說明
 - `GAME_SPEC.md`：單一事實來源（Single Source of Truth）遊戲規格書，標註 `[LOCKED]` / `[TUNABLE]` / `[EXTENSIBLE]` 與高風險防回退清單。
-- `package.json`：專案版本號（`1.5.1`）與指令（`dev`、`build`、`build:offline`、`lint`）。
+- `package.json`：專案版本號（`1.5.2`）與指令（`dev`、`build`、`build:offline`、`lint`）。
 - `metadata.json`：AI Studio Applet 名稱與描述（《三界御劍行》，鎖定不可更名）。
-- `src/App.tsx`：七態狀態機（`MAP_SCREEN`、`BUNKER_MENU`、`CHARACTER_HUB`、`BATTLE_SCREEN`、`STAGE_CLEAR`、`GAME_OVER`、`ALL_CLEAR`）、全域存檔／音效／`doubleTapRoll` 同步、戰鬥中 `ESC` 暫停切換與 `ControlsGuideModal` 古卷操作說明串接。
+- `src/App.tsx`：七態狀態機（`MAP_SCREEN`、`BUNKER_MENU`、`CHARACTER_HUB`、`BATTLE_SCREEN`、`STAGE_CLEAR`、`GAME_OVER`、`ALL_CLEAR`）、全域存檔／音效／`doubleTapRoll`／`thunderTalismans` 同步、戰鬥中 `ESC` 暫停切換與 `ControlsGuideModal` 古卷操作說明串接。
 - `src/data/stages.ts`：9 層關卡設定、界域主題與 AI 行為定義。
-- `src/data/rpg.ts`：武器／裝甲／丹藥表、1.5× 登塔成長公式、飛空與移速分檔、秘境伏魔動態裸裝公式與三級耐久倍率（`BUNKER_COVER_TIER_MULT`: 0.4×/1.0×/2.0×）、五雷符／三才散射／禦風翻滾／拆城破陣賞常數、6 種劍氣色彩與 `doubleTapRoll`。
+- `src/data/rpg.ts`：武器／裝甲／丹藥表、1.5× 登塔成長公式、飛空與移速分檔、雙模式靈石掉落（登塔 2~4／魔王 12；秘境 40% 噴 1~3）、秘境伏魔動態裸裝公式與三級耐久倍率（`BUNKER_COVER_TIER_MULT`: 0.4×/1.0×/2.0×）、五雷符（`200` 石單價／上限 `5`）／三才散射／禦風翻滾（`1.6s` 冷卻）／拆城破陣賞常數、6 種劍氣色彩與 `doubleTapRoll`。
 - `src/data/bunkerBackdrops.ts`：九天登仙 9 關 `.jfif`（`0.85` 壓暗）與秘境伏魔 3 界留白底圖（`bg_human` / `bg_spirit` / `bg_immortal`，`BUNKER_BACKDROP_BRIGHTNESS = 0.92`）。
-- `src/game/saveManager.ts`：`SaveManager` v2 持久化（`three_realms_sword_progress_v2`，含 `doubleTapRoll`）、`SJYJ2:` 跨裝置引魂玉簡碼。
+- `src/game/saveManager.ts`：`SaveManager` v2 持久化（`three_realms_sword_progress_v2`，含 `doubleTapRoll` 與 `thunderTalismans`）、`SJYJ2:` 跨裝置引魂玉簡碼。
 - `src/game/audio.ts`：純 Web Audio API 合成音效引擎（22 組音效，含 `playThunderTalisman`、`playDodgeRoll`、`playBulletParry`、`playPickupCollect`、`playBuildingCollapse`）。
 - `src/game/models.ts` / `src/game/heroSprite.ts`：**8 關節動態水墨「玄白交錯・勁裝劍修」**（`buildSwordsmanRig`、`animateSwordsmanRig`、3D Socket 換裝）、九關高對比敵人與霓虹拖尾妖氣彈。
 - `src/game/bunkerModels.ts`：載入 `src/assets/bunker/` 7 張物件圖與四邊泛洪自動去背（`loadCutoutInkTexture`）、16 處全場景可破壞建築（獨立 `384×384` CanvasTexture、無血條、蜘蛛網龜裂與 `destination-out` 透明破洞、1.6s 壓垮清空與 `.dispose()`）。
@@ -52,6 +52,7 @@
 - **[工作區無 `.git` 目錄]**：AI Studio 容器內未初始化 git repository → **[解決方案]**：切勿於終端執行 `git` 指令，改由使用者透過 Sync to GitHub 介面搭配提供的中文 Commit Message 推送。
 
 ## 5. 版本更迭與中文 Commit 紀錄 (Version History)
+- **v1.5.2**（2026-12-09）：`平衡雙模式靈石經濟與秘境難度，重構五雷轟頂符為比例削血制與全局持久化庫存並上架仙坊` — 「五雷轟頂符」保留 100% 清場消彈並改為固定削血（普通妖魔最大氣血 45%、第 9 關魔王 10%、未毀景物 1 次耐久），同時將持有限額納入 `SaveManager` v2（`thunderTalismans` 初始 2／上限 5，相容舊 `SJYJ2:` 玉簡碼，過關不再自動補滿）並於洞府仙坊以 `200 靈石/張` 上架；大幅下修靈石掉落（秘境小怪 40% 噴 1~3、登塔小怪 2~4／魔王 12）與景物掉寶率（降至 18%，天雷符卷 8%、靈石袋 +10 佔 32%、甘露果 30%、三才散射 30%）；調整禦風翻滾冷卻至 1.6 秒、三才散射左右側翼傷害 60% 且單次齊射同目標至多 +1 連擊、秘境第 4～6 波敵方冷卻縮短 15% 與狙擊手 0.22 秒快狙前搖。
 - **v1.5.1**（2026-12-08）：`修正秘境伏魔空白鍵改為禦風翻滾、縮短翻滾距離與左下快捷欄、修復建築破洞永久保留機制` — 「秘境伏魔」模式移除跳躍機制，將 `Space` 改綁為「禦風翻滾」（行動端移除「躍」鈕改用「閃」鈕）並將翻滾位移縮短 `1/3`（`11.0 單位/秒` × `0.36s`）；將左下 5 格快捷欄大幅縮小並貼齊極左下邊緣（`bottom-2 left-2`）、桌機鍵位提示移至極右下角且上方改為「景物 X / 16（基準 5 擊）」，確保前景中央主角 100% 無遮擋；於 `bunkerModels.ts` 實作持久化 `holes` / `cracks` 陣列與 0.06s 節流尾端補繪，徹底修復建築破洞在壓垮前復原消失之 Bug，同步更新古卷操作說明與 `GAME_SPEC.md`。
 - **v1.5.0**（2026-12-08）：`實作雙模式 8 關節動態水墨主角與秘境伏魔大鏢客街機破陣大改版（手繪去背、三級耐久壓垮、五雷符、禦風翻滾與操作說明古卷）` — 重塑雙模式＋洞府預覽共用「8 關節玄白勁裝劍修」並加入轉向衝刺、彈簧慣性擺動與登雲縱跳躍；載入 `src/assets/bunker/` 10 張手繪水墨圖與四邊泛洪去背，建立 16 處無血條可破壞街景建築（小 0.4×／中 1.0×／大 2.0× 三級耐久、蜘蛛網龜裂＋透明破洞＋1.6 秒壓垮移除）；實作打物掉寶（三才散射訣／靈石／甘露／天雷符）、五雷轟頂清場符（右鍵/F/3）、劍氣劈散敵彈、禦風翻滾（Shift/雙擊 `A/D`＋3 殘影）、3 類動態兵種（含拋物線火罐預警圈）與 `≥80%` 拆城破陣賞；新增古卷《操作說明》彈窗及設定頁雙頁籤，擴充 5 組音效並驗證離線單檔打包。
 - **v1.4.1**（2026-12-08）：`調整跳躍高度減半並鎖定空中拋物線軌跡，更新規格書與專案記憶檔` — 將 `JUMP_VEL_Y` 由 `11.5` 調降為 `8.1`（最高約 `1.17` 單位）、微滯空改為 `|velY| < 1.2` / `0.12s`；雙戰鬥引擎新增 `airborneVelX` 起跳鎖定水平慣性（滯空忽略左右輸入、觸邊歸零、落地恢復操控）；下修秘境越矮掩體門檻至 `0.55`；更新 `package.json` 版本號、`GAME_SPEC.md`、重建離線單檔並建立 `PROJECT_NOTES.md`。

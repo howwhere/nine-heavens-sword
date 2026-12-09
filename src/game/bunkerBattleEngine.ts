@@ -13,6 +13,7 @@ import {
   BUNKER_ROLL_INVULN_SEC,
   BUNKER_THUNDER_INIT,
   BUNKER_THUNDER_MAX,
+  BUNKER_THUNDER_STONE_BAG,
   BUNKER_TOTAL_ENEMIES,
   BUNKER_TOTAL_WAVES,
   BUNKER_TRIPLE_SHOT_SEC,
@@ -34,8 +35,8 @@ import {
   getPotionDef,
   getScaledCoverDurability,
   getSwordQiColorDef,
+  rollBunkerEnemyStoneDrop,
   rollEnemyExp,
-  rollEnemyStoneDrop,
   type BattleRuntimeSettings,
   type BunkerCoverMode,
   type HealPotionId,
@@ -183,6 +184,12 @@ interface ActiveBunkerEnemy {
   phase: number;
   flashTimer: number;
   enterSpeed: number;
+  isLateWave: boolean;
+}
+
+interface TripleVolleyState {
+  comboEnemyIds: Set<number>;
+  anyHit: boolean;
 }
 
 interface ActiveProjectile {
@@ -200,6 +207,7 @@ interface ActiveProjectile {
   hitEnemyIds: Set<number>;
   hitCoverIds: Set<number>;
   postHitTimer: number;
+  volley: TripleVolleyState;
 }
 
 interface ActiveEnemyProjectile {
@@ -595,6 +603,13 @@ export class BunkerBattleEngine {
     this.hp = this.maxHp;
     this.potions = { ...loadout.potions };
     this.selectedHealPotion = loadout.selectedHealPotion;
+    this.thunderTalismans = Math.max(
+      0,
+      Math.min(
+        BUNKER_THUNDER_MAX,
+        Math.floor(loadout.thunderTalismans ?? BUNKER_THUNDER_INIT),
+      ),
+    );
 
     this.width = Math.max(1, container.clientWidth);
     this.height = Math.max(1, container.clientHeight);
@@ -897,10 +912,11 @@ export class BunkerBattleEngine {
     if (this.thunderTalismans <= 0) return false;
 
     this.thunderTalismans -= 1;
+    this.callbacks.onThunderTalismanChange?.(this.thunderTalismans);
     soundEngine.playThunderTalisman();
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
 
-    // 1. Clear all enemy projectiles & fire-pots in midair
+    // 1. 100% 消除全場敵方妖氣彈與妖火罐
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const ep = this.enemyProjectiles[i];
       this.spawnBurst(ep.pos, 4, 'brightGold', 4.6);
@@ -913,11 +929,7 @@ export class BunkerBattleEngine {
     _v2.set(this.playerX, 3.2, PLAYER_Z);
     this.emitFloatingTextAtWorld(_v2, '五雷轟頂符！', 'weakpoint');
 
-    // 2. Strike EVERY active enemy with heavy heavenly thunder
-    const lightningDamage = Math.max(
-      this.loadout.attack * 4,
-      Math.round(this.stageEnemyHp * 1.45),
-    );
+    // 2. 比例削血制：普通妖魔固定扣除最大氣血 45%，第 9 關魔王固定扣除 10%
     const enemyIds = this.enemies.map((e) => e.id);
     for (const eid of enemyIds) {
       const idx = this.enemies.findIndex((en) => en.id === eid);
@@ -925,16 +937,17 @@ export class BunkerBattleEngine {
       const e = this.enemies[idx];
       const pos = new THREE.Vector3(e.x, this.getEnemyCenterY(e), e.z);
       this.spawnLightningBolt(e.x, e.z);
-      // Force expose if concealed inside intact wall before lightning hits
       if (e.state === 'hiding') {
         e.state = 'stunned';
         e.stunTimer = 0.65;
       }
-      this.damageEnemy(idx, pos, lightningDamage, true, e.isBoss);
+      const fixedRatio = e.isBoss ? 0.1 : 0.45;
+      const fixedDamage = Math.max(1, Math.round(e.maxHp * fixedRatio));
+      this.damageEnemy(idx, pos, fixedDamage, true, false, false, true);
       if (this.ended) break;
     }
 
-    // 3. Shockwave strike across all intact covers (1 wide blast hit each)
+    // 3. 場景所有未毀景物統一僅扣除 1 次受擊耐久（受大中小三級耐久換算影響）
     if (!this.ended) {
       const intactIds = this.covers
         .filter((c) => !c.destroyed)
@@ -942,7 +955,7 @@ export class BunkerBattleEngine {
       const coverShockDmg =
         this.coverMode === 'hits'
           ? 1
-          : Math.max(1, Math.round(this.loadout.attack * 1.5));
+          : Math.max(1, Math.round(this.stageCoverHp / BUNKER_COVER_DEFAULT_HITS));
       for (const cid of intactIds) {
         const c = this.coverById.get(cid);
         if (!c || c.destroyed) continue;
@@ -1603,6 +1616,8 @@ export class BunkerBattleEngine {
     dir: THREE.Vector3,
     angleOffsetRad: number,
     allowTargetLock: boolean,
+    damageScale: number,
+    volley: TripleVolleyState,
   ): void {
     const isFury = this.furyTimer > 0;
     const activeWidth: 1 | 2 | 3 | 4 | 5 = isFury
@@ -1611,7 +1626,7 @@ export class BunkerBattleEngine {
     const spec = QI_WIDTH_SPECS[activeWidth];
     const effectiveDamage = Math.max(
       1,
-      Math.round(this.loadout.attack * (isFury ? 2 : 1)),
+      Math.round(this.loadout.attack * (isFury ? 2 : 1) * damageScale),
     );
     const wDef = this.loadout.weapon;
     const isDualGlow = Boolean(wDef.isTaiji || isFury);
@@ -1658,6 +1673,7 @@ export class BunkerBattleEngine {
       hitEnemyIds: new Set<number>(),
       hitCoverIds: new Set<number>(),
       postHitTimer: 0,
+      volley,
     });
   }
 
@@ -1672,12 +1688,17 @@ export class BunkerBattleEngine {
     const dir = new THREE.Vector3().subVectors(this.aimPoint, origin).normalize();
     origin.addScaledVector(dir, 1.05 * HERO_SCALE);
 
+    const volley: TripleVolleyState = {
+      comboEnemyIds: new Set<number>(),
+      anyHit: false,
+    };
+
     if (this.tripleShotTimer > 0) {
-      this.spawnSingleSwordQi(origin, dir, 0, true);
-      this.spawnSingleSwordQi(origin, dir, -0.19, false);
-      this.spawnSingleSwordQi(origin, dir, 0.19, false);
+      this.spawnSingleSwordQi(origin, dir, 0, true, 1.0, volley);
+      this.spawnSingleSwordQi(origin, dir, -0.19, false, 0.6, volley);
+      this.spawnSingleSwordQi(origin, dir, 0.19, false, 0.6, volley);
     } else {
-      this.spawnSingleSwordQi(origin, dir, 0, true);
+      this.spawnSingleSwordQi(origin, dir, 0, true, 1.0, volley);
     }
 
     soundEngine.playSwordSlash();
@@ -1927,9 +1948,12 @@ export class BunkerBattleEngine {
       ? this.pickPeekCoords(assignment.spot)
       : { x: homeX, y: homeY, z: homeZ };
 
-    const initPeekDelay = isOpeningWave
-      ? 0.25 + (variantIndex % 5) * 0.28
-      : 0.7 + Math.random() * 1.35;
+    const isLateWave = this.wavesSpawned >= 4;
+    const cooldownScale = isLateWave ? 0.85 : 1;
+    const initPeekDelay =
+      (isOpeningWave
+        ? 0.25 + (variantIndex % 5) * 0.28
+        : 0.7 + Math.random() * 1.35) * cooldownScale;
 
     this.enemies.push({
       id,
@@ -1963,13 +1987,14 @@ export class BunkerBattleEngine {
       peekElapsed: 0,
       stunTimer: 0,
       windupTimer: 0,
-      exposedAttackTimer: 1.35 + Math.random() * 1.45,
+      exposedAttackTimer: (1.35 + Math.random() * 1.45) * cooldownScale,
       dashPauseTimer: 0.9,
       dashTargetX: THREE.MathUtils.clamp(homeX + (Math.random() < 0.5 ? -3.8 : 3.8), -11, 11),
       age: Math.random() * 2,
       phase: Math.random() * Math.PI * 2,
       flashTimer: 0,
       enterSpeed: archetype === 'runner' ? 12.2 + Math.random() * 3.0 : 9.6 + Math.random() * 2.8,
+      isLateWave,
     });
   }
 
@@ -2028,6 +2053,7 @@ export class BunkerBattleEngine {
       phase: 0,
       flashTimer: 0,
       enterSpeed: 6,
+      isLateWave: false,
     });
 
     _v1.set(spawnX, 3.8, spawnZ);
@@ -2215,19 +2241,20 @@ export class BunkerBattleEngine {
 
   private maybeSpawnCoverDrop(cover: ActiveCover): void {
     if (this.ended) return;
-    const dropChance = cover.spec.category === 'prop' ? 0.62 : 0.45;
-    if (Math.random() > dropChance) return;
+    // 秘境景物摧毀總掉寶機率調降為 18%
+    if (Math.random() > 0.18) return;
 
+    // 掉落物權重：天雷符卷 8%、靈石袋 32%、甘露果 30%、三才散射訣 30%
     let kind: PickupKind;
     const r = Math.random();
-    if (r < 0.3) {
-      kind = 'triple_shot';
-    } else if (r < 0.55) {
-      kind = 'dew_heal';
-    } else if (r < 0.75 && this.thunderTalismans < BUNKER_THUNDER_MAX) {
-      kind = 'thunder_scroll';
-    } else {
+    if (r < 0.08) {
+      kind = this.thunderTalismans < BUNKER_THUNDER_MAX ? 'thunder_scroll' : 'stones';
+    } else if (r < 0.4) {
       kind = 'stones';
+    } else if (r < 0.7) {
+      kind = 'dew_heal';
+    } else {
+      kind = 'triple_shot';
     }
 
     this.spawnPickup(
@@ -2404,10 +2431,11 @@ export class BunkerBattleEngine {
         BUNKER_THUNDER_MAX,
         this.thunderTalismans + 1,
       );
+      this.callbacks.onThunderTalismanChange?.(this.thunderTalismans);
       this.emitFloatingTextAtWorld(_v2, '天雷符 +1', 'weakpoint');
       this.emitBunkerMeta();
     } else {
-      const stoneGain = Math.round(12 + this.stage.id * 4);
+      const stoneGain = BUNKER_THUNDER_STONE_BAG;
       this.stonesEarned += stoneGain;
       this.emitFloatingTextAtWorld(_v2, `靈石 +${stoneGain}`, 'fury');
       this.emitHud();
@@ -2602,7 +2630,8 @@ export class BunkerBattleEngine {
           e.y = e.homeY;
           e.z = e.homeZ;
           e.state = e.canHide && e.coverId !== null ? 'hiding' : 'exposed';
-          e.peekTimer = 0.42 + Math.random() * 1.05;
+          e.peekTimer =
+            (0.42 + Math.random() * 1.05) * (e.isLateWave ? 0.85 : 1);
         } else {
           e.x += (dx / dist) * step;
           e.y += (dy / dist) * step;
@@ -2666,7 +2695,12 @@ export class BunkerBattleEngine {
               e.peekHoldTimer = e.archetype === 'sniper' ? 0.72 : 0.6;
             }
           } else if (close || e.peekElapsed > 0.45) {
-            e.windupTimer = e.archetype === 'bomber' ? 0.38 : 0.26;
+            e.windupTimer =
+              e.archetype === 'bomber'
+                ? 0.38
+                : e.archetype === 'sniper' && e.isLateWave
+                  ? 0.22
+                  : 0.26;
           }
         } else {
           e.peekHoldTimer -= dt;
@@ -2686,7 +2720,8 @@ export class BunkerBattleEngine {
           e.z = THREE.MathUtils.damp(e.z, e.homeZ, 9.5, dt);
           if (Math.hypot(e.x - e.homeX, e.y - e.homeY, e.z - e.homeZ) < 0.36) {
             e.state = 'hiding';
-            e.peekTimer = 1.15 + Math.random() * 1.5;
+            e.peekTimer =
+              (1.15 + Math.random() * 1.5) * (e.isLateWave ? 0.85 : 1);
           }
         }
       } else if (e.state === 'falling_stun') {
@@ -2709,7 +2744,8 @@ export class BunkerBattleEngine {
         e.bundle.body.rotation.z = Math.sin(e.age * 34) * 0.24;
         if (e.stunTimer <= 0) {
           e.state = 'exposed';
-          e.exposedAttackTimer = 1.3 + Math.random() * 1.4;
+          e.exposedAttackTimer =
+            (1.3 + Math.random() * 1.4) * (e.isLateWave ? 0.85 : 1);
         }
       } else {
         // 'exposed': 街面衝刺怪左右橫衝頓射 vs 一般／轟炸怪游擊走位
@@ -2766,12 +2802,18 @@ export class BunkerBattleEngine {
               this.fireEnemyProjectile(e);
             }
             e.exposedAttackTimer =
-              Math.max(1.85, 3.25 - this.stage.id * 0.14) + Math.random() * 1.4;
+              (Math.max(1.85, 3.25 - this.stage.id * 0.14) + Math.random() * 1.4) *
+              (e.isLateWave ? 0.85 : 1);
           }
         } else {
           e.exposedAttackTimer -= dt;
           if (e.exposedAttackTimer <= 0 && this.enemyProjectiles.length < maxOrbs) {
-            e.windupTimer = e.archetype === 'bomber' ? 0.36 : 0.26;
+            e.windupTimer =
+              e.archetype === 'bomber'
+                ? 0.36
+                : e.archetype === 'sniper' && e.isLateWave
+                  ? 0.22
+                  : 0.26;
           }
         }
       }
@@ -2816,7 +2858,13 @@ export class BunkerBattleEngine {
       }
 
       // High-contrast silhouette glows for Snipers/Bombers/Windups/Broken Vulnerability
-      const windupMax = e.isBoss ? BOSS_CORE_WINDUP_SEC : 0.36;
+      const windupMax = e.isBoss
+        ? BOSS_CORE_WINDUP_SEC
+        : e.archetype === 'bomber'
+          ? 0.38
+          : e.archetype === 'sniper' && e.isLateWave
+            ? 0.22
+            : 0.26;
       if (e.flashTimer > 0) {
         e.flashTimer = Math.max(0, e.flashTimer - dt);
         const f = e.flashTimer / 0.13;
@@ -3240,6 +3288,7 @@ export class BunkerBattleEngine {
           }
 
           p.hitCoverIds.add(h.cover.id);
+          p.volley.anyHit = true;
           _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
           this.damageCover(h.cover, _hitPt.clone(), p.damage);
 
@@ -3255,12 +3304,21 @@ export class BunkerBattleEngine {
                 const idx = this.enemies.findIndex((en) => en.id === extra.enemy.id);
                 if (idx !== -1) {
                   p.hitEnemyIds.add(extra.enemy.id);
+                  const canAwardCombo = !p.volley.comboEnemyIds.has(extra.enemy.id);
+                  if (canAwardCombo) p.volley.comboEnemyIds.add(extra.enemy.id);
                   _v4.set(
                     extra.enemy.x,
                     this.getEnemyCenterY(extra.enemy),
                     extra.enemy.z,
                   );
-                  this.damageEnemy(idx, _v4.clone(), p.damage, p.isFury);
+                  this.damageEnemy(
+                    idx,
+                    _v4.clone(),
+                    p.damage,
+                    p.isFury,
+                    false,
+                    canAwardCombo,
+                  );
                 }
               }
             }
@@ -3286,6 +3344,9 @@ export class BunkerBattleEngine {
           const idx = this.enemies.findIndex((en) => en.id === h.enemy.id);
           if (idx === -1) continue;
           p.hitEnemyIds.add(h.enemy.id);
+          p.volley.anyHit = true;
+          const canAwardCombo = !p.volley.comboEnemyIds.has(h.enemy.id);
+          if (canAwardCombo) p.volley.comboEnemyIds.add(h.enemy.id);
 
           let isWeakpoint = false;
           const hitPos = new THREE.Vector3(
@@ -3305,7 +3366,14 @@ export class BunkerBattleEngine {
             }
           }
 
-          this.damageEnemy(idx, hitPos, p.damage, p.isFury, isWeakpoint);
+          this.damageEnemy(
+            idx,
+            hitPos,
+            p.damage,
+            p.isFury,
+            isWeakpoint,
+            canAwardCombo,
+          );
           if (!p.canSweepMultiple || p.hitEnemyIds.size >= p.maxSweepHits) {
             shouldRemove = true;
             break;
@@ -3319,11 +3387,10 @@ export class BunkerBattleEngine {
         p.age > 1.35 ||
         p.pos.z < -36
       ) {
-        if (
-          p.hitEnemyIds.size === 0 &&
-          p.hitCoverIds.size === 0 &&
-          this.combo > 0
-        ) {
+        const hasMoreInVolley = this.projectiles.some(
+          (other) => other !== p && other.volley === p.volley,
+        );
+        if (!hasMoreInVolley && !p.volley.anyHit && this.combo > 0) {
           this.combo = 0;
           this.emitHud();
         }
@@ -3358,31 +3425,42 @@ export class BunkerBattleEngine {
     baseDamage: number,
     isFury: boolean,
     isWeakpoint = false,
+    awardCombo = true,
+    exactFixed = false,
   ): void {
     const e = this.enemies[enemyIndex];
     if (!e) return;
 
-    this.combo += 1;
-    const critChance = computeComboCritChance(this.combo);
-    const isComboCrit = critChance > 0 && Math.random() < critChance;
-
+    let isComboCrit = false;
     let finalDamage = baseDamage;
-    if (this.breakVulnTimer > 0) {
-      finalDamage = Math.round(finalDamage * BUNKER_BREAK_VULN_MULT);
+    if (exactFixed) {
+      finalDamage = Math.max(1, Math.round(baseDamage));
+    } else {
+      if (awardCombo) {
+        this.combo += 1;
+      }
+      const critChance = computeComboCritChance(this.combo);
+      isComboCrit = critChance > 0 && Math.random() < critChance;
+
+      if (this.breakVulnTimer > 0) {
+        finalDamage = Math.round(finalDamage * BUNKER_BREAK_VULN_MULT);
+      }
+      if (isWeakpoint) {
+        finalDamage = Math.round(finalDamage * BOSS_CORE_DAMAGE_MULT);
+      }
+      if (isComboCrit) {
+        finalDamage = Math.round(finalDamage * CRIT_DAMAGE_MULT);
+      }
+      finalDamage = Math.max(1, finalDamage);
     }
-    if (isWeakpoint) {
-      finalDamage = Math.round(finalDamage * BOSS_CORE_DAMAGE_MULT);
-    }
-    if (isComboCrit) {
-      finalDamage = Math.round(finalDamage * CRIT_DAMAGE_MULT);
-    }
-    finalDamage = Math.max(1, finalDamage);
 
     e.hp = Math.max(0, e.hp - finalDamage);
     e.flashTimer = 0.13;
 
     _v2.set(hitPos.x, hitPos.y + (e.isBoss ? 2.0 : 0.78), hitPos.z);
-    if (isWeakpoint) {
+    if (exactFixed) {
+      this.emitFloatingTextAtWorld(_v2, `天雷 -${finalDamage}`, 'weakpoint');
+    } else if (isWeakpoint) {
       this.emitFloatingTextAtWorld(
         _v2,
         isComboCrit ? `破綻暴擊 -${finalDamage}` : `破綻 -${finalDamage}`,
@@ -3409,15 +3487,23 @@ export class BunkerBattleEngine {
       this.spawnBurst(
         hitPos,
         isWeakpoint ? 14 : 6,
-        isWeakpoint || isComboCrit ? 'brightGold' : 'qi',
+        isWeakpoint || isComboCrit || exactFixed ? 'brightGold' : 'qi',
         isWeakpoint ? 8.2 : 5.8,
       );
       this.spawnBurst(hitPos, 3, 'ink', 4.6);
     }
     this.spawnShockRing(
       hitPos,
-      killed ? (e.isBoss ? 7.8 : 3.2) : isWeakpoint ? 3.8 : isComboCrit ? 2.5 : 1.7,
-      isWeakpoint
+      killed
+        ? e.isBoss
+          ? 7.8
+          : 3.2
+        : isWeakpoint || exactFixed
+          ? 3.8
+          : isComboCrit
+            ? 2.5
+            : 1.7,
+      isWeakpoint || exactFixed
         ? 0xffe44d
         : killed
           ? 0xff9438
@@ -3437,15 +3523,17 @@ export class BunkerBattleEngine {
       this.expEarned += expGain;
       this.callbacks.onExpGain(expGain);
 
-      const drop = rollEnemyStoneDrop(this.stage.id, wasBoss);
+      const drop = rollBunkerEnemyStoneDrop(wasBoss);
       this.stonesEarned += drop.totalStones;
-      this.spawnSpiritStones(
-        killX,
-        killZ,
-        wasBoss ? 20 : Math.min(9, drop.particleCount),
-        wasBoss,
-        killY,
-      );
+      if (drop.particleCount > 0) {
+        this.spawnSpiritStones(
+          killX,
+          killZ,
+          wasBoss ? 12 : Math.min(9, drop.particleCount),
+          wasBoss,
+          killY,
+        );
+      }
 
       this.emitHud();
       this.checkStageClear();

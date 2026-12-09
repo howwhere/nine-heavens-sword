@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STAGES, type GameMode, type GameState } from './data/stages';
 import {
+  BUNKER_THUNDER_MAX,
+  BUNKER_THUNDER_SHOP_COST,
   RESPEC_COST,
   applyExpGain,
   clampBunkerCoverHits,
@@ -46,6 +48,7 @@ function buildBattleLoadout(data: SaveData): BattlePlayerLoadout {
     qiWidthLevel: derived.qiWidthLevel,
     potions: { ...data.potions },
     selectedHealPotion: data.selectedHealPotion,
+    thunderTalismans: data.thunderTalismans,
     runtimeSettings: {
       screenShake: data.screenShake,
       autoFireToggle: data.autoFireToggle,
@@ -337,6 +340,18 @@ export default function App() {
     }));
   }, []);
 
+  const handleThunderTalismanChange = useCallback((remaining: number) => {
+    const clamped = Math.max(
+      0,
+      Math.min(BUNKER_THUNDER_MAX, Math.floor(remaining)),
+    );
+    setSaveData((prev) =>
+      prev.thunderTalismans === clamped
+        ? prev
+        : { ...prev, thunderTalismans: clamped },
+    );
+  }, []);
+
   const handleStageClear = useCallback(
     (result: StageClearResult) => {
       cancelClearTimer();
@@ -572,6 +587,21 @@ export default function App() {
     });
   }, []);
 
+  const handleBuyThunderTalisman = useCallback(() => {
+    setSaveData((prev) => {
+      if (prev.thunderTalismans >= BUNKER_THUNDER_MAX) return prev;
+      if (prev.spiritStones < BUNKER_THUNDER_SHOP_COST) return prev;
+      return {
+        ...prev,
+        spiritStones: prev.spiritStones - BUNKER_THUNDER_SHOP_COST,
+        thunderTalismans: Math.min(
+          BUNKER_THUNDER_MAX,
+          prev.thunderTalismans + 1,
+        ),
+      };
+    });
+  }, []);
+
   const handleImportSave = useCallback((imported: SaveData) => {
     cancelClearTimer();
     saveManager.save(imported);
@@ -661,6 +691,7 @@ export default function App() {
           onBuyWeapon={handleBuyWeapon}
           onBuyArmor={handleBuyArmor}
           onBuyPotion={handleBuyPotion}
+          onBuyThunderTalisman={handleBuyThunderTalisman}
           onOpenTransfer={() => setTransferOpen(true)}
         />
       )}
@@ -691,6 +722,7 @@ export default function App() {
           onGameOver={handleGameOver}
           onExpGain={handleExpGain}
           onPotionConsumed={handlePotionConsumed}
+          onThunderTalismanChange={handleThunderTalismanChange}
           onRetryStage={handleRetryStage}
           onRestartAll={handleRestartStagesOnly}
           totalSlainAllStages={saveData.totalSlain}
