@@ -840,9 +840,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
               {bunkerMeta.nextWaveSec > 0
                 ? `（${bunkerMeta.nextWaveSec}s 後增援）`
                 : '（全波次進場）'}
-              　·　掩體 {bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
+              　·　景物 {bunkerMeta.coversAlive} / {bunkerMeta.coversTotal}
               {bunkerMeta.coverMode === 'hits'
-                ? `（每座 ${bunkerMeta.coverHits} 擊）`
+                ? `（基準 ${bunkerMeta.coverHits} 擊）`
                 : ''}
             </div>
           )}
@@ -1010,31 +1010,31 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left Battle Potion Quick-Slots (Q/1 heal, E/2 fury; high-contrast dark ink backing) */}
+      {/* Bottom-Left Compact Battle Quick-Slots (pinned tightly to bottom-2 left-2 so foreground center hero is 100% clear) */}
       {isPlaying && (
-        <div className="fixed bottom-24 md:bottom-4 left-3 md:left-5 z-30 flex items-end gap-1.5 sm:gap-2 p-1.5 bg-[rgba(26,23,20,0.82)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
+        <div className="fixed bottom-2 left-2 z-30 flex items-end gap-1 p-1 bg-[rgba(26,23,20,0.84)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
           {/* 小還丹 */}
           <button
             type="button"
             onClick={(e) => triggerHeal('small_heal', e)}
             onTouchStart={(e) => triggerHeal('small_heal', e)}
             disabled={hud.potions.small_heal <= 0 || hud.hp >= hud.maxHp}
-            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-60 ${
+            className={`relative w-[54px] sm:w-[56px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'small_heal'
                 ? 'border-[#39c08b]'
                 : 'border-[#e8bc52]/45 hover:border-[#39c08b]'
             }`}
             title="小還丹：回復 50% 最大氣血（Q / 1）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
+            <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#e2d2b0]">
               <span className="font-bold text-[#7ce6ba]">
-                {hud.selectedHealPotion === 'small_heal' ? 'Q/1' : '點擊'}
+                {hud.selectedHealPotion === 'small_heal' ? 'Q/1' : '點'}
               </span>
               <span className="tabular-nums font-bold text-[#f5ebd4]">
                 ×{hud.potions.small_heal}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.08em] mt-0.5 whitespace-nowrap">
+            <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
               小還丹
             </div>
           </button>
@@ -1045,22 +1045,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onClick={(e) => triggerHeal('great_heal', e)}
             onTouchStart={(e) => triggerHeal('great_heal', e)}
             disabled={hud.potions.great_heal <= 0 || hud.hp >= hud.maxHp}
-            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[74px] cursor-pointer disabled:opacity-60 ${
+            className={`relative w-[54px] sm:w-[56px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 ${
               hud.selectedHealPotion === 'great_heal'
                 ? 'border-[#f4c856]'
                 : 'border-[#e8bc52]/45 hover:border-[#f4c856]'
             }`}
             title="九轉大還丹：回復 100% 最大氣血（Q / 1）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
+            <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#e2d2b0]">
               <span className="font-bold text-[#f4c856]">
-                {hud.selectedHealPotion === 'great_heal' ? 'Q/1' : '點擊'}
+                {hud.selectedHealPotion === 'great_heal' ? 'Q/1' : '點'}
               </span>
               <span className="tabular-nums font-bold text-[#f5ebd4]">
                 ×{hud.potions.great_heal}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+            <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
               大還丹
             </div>
           </button>
@@ -1071,14 +1071,14 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onClick={triggerFury}
             onTouchStart={triggerFury}
             disabled={hud.potions.fury_powder <= 0}
-            className={`relative px-2.5 py-1.5 bg-[rgba(26,23,20,0.82)] text-[#f5ebd4] border text-left transition-colors min-w-[82px] cursor-pointer disabled:opacity-60 overflow-hidden ${
+            className={`relative w-[54px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border text-left transition-colors cursor-pointer disabled:opacity-60 overflow-hidden ${
               hud.furyTimer > 0
                 ? 'border-[#ffe07a]'
                 : 'border-[#e8bc52]/45 hover:border-[#ff7357]'
             }`}
             title="狂靈暴氣散：10 秒內靈力翻倍且劍氣暫達 Lv.5 最大寬度（E / 2）"
           >
-            <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
+            <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#e2d2b0]">
               <span className="font-bold text-[#ff8b73]">E/2</span>
               <span className="tabular-nums font-bold text-[#f5ebd4]">
                 {hud.furyTimer > 0
@@ -1086,12 +1086,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   : `×${hud.potions.fury_powder}`}
               </span>
             </div>
-            <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+            <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
               暴氣散
             </div>
             {hud.furyTimer > 0 && (
               <div
-                className="absolute bottom-0 left-0 h-[2.5px] bg-[#ffe07a]"
+                className="absolute bottom-0 left-0 h-[2px] bg-[#ffe07a]"
                 style={{ width: `${furyPct}%` }}
               />
             )}
@@ -1105,16 +1105,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 onClick={triggerThunder}
                 onTouchStart={triggerThunder}
                 disabled={bunkerMeta.thunderTalismans <= 0}
-                className="relative px-2.5 py-1.5 bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors min-w-[78px] cursor-pointer disabled:opacity-50"
+                className="relative w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors cursor-pointer disabled:opacity-50"
                 title="五雷轟頂符：消除全場敵彈、全體重傷並震裂建築（滑鼠右鍵 / F / 3）"
               >
-                <div className="flex items-center justify-between gap-1 text-[10px] text-[#f5dba0]">
-                  <span className="font-bold text-[#ffd859]">右鍵/F</span>
+                <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#f5dba0]">
+                  <span className="font-bold text-[#ffd859]">右/F</span>
                   <span className="tabular-nums font-bold text-[#fff4d4]">
                     ×{bunkerMeta.thunderTalismans}
                   </span>
                 </div>
-                <div className="text-[11.5px] font-bold text-[#fff4d4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+                <div className="text-[10.5px] font-bold text-[#fff4d4] leading-none tracking-[0.04em] whitespace-nowrap">
                   五雷符
                 </div>
               </button>
@@ -1124,18 +1124,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 onClick={triggerRoll}
                 onTouchStart={triggerRoll}
                 disabled={bunkerMeta.rollCooldown > 0}
-                className="relative hidden md:block px-2.5 py-1.5 bg-[rgba(26,23,20,0.86)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors min-w-[72px] cursor-pointer disabled:opacity-60"
-                title="禦風翻滾：貼地閃避並獲得 0.35 秒無敵（Shift 或雙擊 A/D）"
+                className="relative hidden md:flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
+                title="禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D）"
               >
-                <div className="flex items-center justify-between gap-1 text-[10px] text-[#e2d2b0]">
-                  <span className="font-bold text-[#8be8c2]">Shift</span>
+                <div className="flex items-center justify-between gap-0.5 text-[9px] leading-none text-[#e2d2b0]">
+                  <span className="font-bold text-[#8be8c2]">空白</span>
                   <span className="tabular-nums font-bold text-[#f5ebd4]">
                     {bunkerMeta.rollCooldown > 0
                       ? `${bunkerMeta.rollCooldown.toFixed(1)}s`
                       : '就緒'}
                   </span>
                 </div>
-                <div className="text-[11.5px] font-bold text-[#f5ebd4] tracking-[0.06em] mt-0.5 whitespace-nowrap">
+                <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
                   禦風閃
                 </div>
               </button>
@@ -1144,16 +1144,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Subtle Bottom Helper Text (Desktop) & Touch Strafe + Jump Controls (Mobile) */}
+      {/* Subtle Bottom-Right Helper Text (keeps center foreground hero 100% unobstructed) & Touch Controls (Mobile) */}
       {isPlaying && (
         <>
-          <div className="pointer-events-none hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 bg-[rgba(26,23,20,0.84)] border border-[#e8bc52]/30 text-[11px] tracking-[0.12em] text-[#f5ebd4] whitespace-nowrap">
+          <div className="pointer-events-none hidden lg:flex fixed bottom-2 right-2 z-20 px-2.5 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[10.5px] tracking-[0.06em] text-[#f5ebd4] whitespace-nowrap">
             {isBunker
-              ? 'A/D 奔跑 · 空白鍵跳躍 · Shift/雙擊 翻滾 · 左鍵御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
+              ? 'A/D 奔跑 · 空白鍵/Shift 翻滾 · 左鍵 御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
               : 'A/D 左右移動 · 空白鍵跳躍 · 左鍵御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定）'}
           </div>
 
-          <div className="md:hidden fixed bottom-5 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
+          <div className="md:hidden fixed bottom-16 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
             <button
               type="button"
               onTouchStart={(e) => {
@@ -1174,30 +1174,31 @@ export const BattleView: React.FC<BattleViewProps> = ({
             </button>
 
             <div className="flex items-center gap-2 pointer-events-none">
-              {isBunker && bunkerMeta && (
+              {isBunker && bunkerMeta ? (
                 <button
                   type="button"
                   onPointerDown={triggerRoll}
                   onTouchStart={(e) => e.stopPropagation()}
                   disabled={bunkerMeta.rollCooldown > 0}
-                  className="pointer-events-auto w-12 h-12 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
+                  className="pointer-events-auto w-14 h-14 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-2xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
                   aria-label="禦風翻滾"
                 >
                   閃
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (!paused) engineRef.current?.triggerJump();
+                  }}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
+                  aria-label="御空跳躍"
+                >
+                  躍
+                </button>
               )}
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  if (!paused) engineRef.current?.triggerJump();
-                }}
-                onTouchStart={(e) => e.stopPropagation()}
-                className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
-                aria-label="御空跳躍"
-              >
-                躍
-              </button>
               {isBunker && bunkerMeta && (
                 <button
                   type="button"

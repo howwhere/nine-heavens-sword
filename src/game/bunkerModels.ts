@@ -98,6 +98,22 @@ export interface DestructibleSpec {
   spots: AmbushSpotSpec[];
 }
 
+export interface CoverDamageHole {
+  u: number;
+  v: number;
+  radius: number;
+  seed: number;
+  ringPts: number[];
+}
+
+export interface CoverDamageCrack {
+  u: number;
+  v: number;
+  radius: number;
+  seed: number;
+  rays: number;
+}
+
 export interface CoverMeshBundle {
   group: THREE.Group;
   body: THREE.Group;
@@ -115,6 +131,9 @@ export interface CoverMeshBundle {
   tier: BunkerCoverTier;
   damageTier: 0 | 1 | 2 | 3;
   lastDamageTexAt: number;
+  holes: CoverDamageHole[];
+  cracks: CoverDamageCrack[];
+  dirtyDamageTex: boolean;
   isBackgroundLayer: boolean;
   brightness: number;
   halfWidth: number;
@@ -443,10 +462,135 @@ function seededRand(seed: number): () => number {
   };
 }
 
+function makeJaggedRingPts(seed: number, verts = 11): number[] {
+  const rand = seededRand(seed);
+  const pts: number[] = [];
+  for (let v = 0; v < verts; v++) {
+    pts.push(0.68 + rand() * 0.52);
+  }
+  return pts;
+}
+
 /**
- * 動態四階段破損演算（僅於跨過 75%/50%/25% 門檻或間隔 >= 0.12s 時觸發）：
- * - 75%～51%（初損）：繪製黑色蜘蛛網龜裂紋 ＋ `destination-out` 挖出焦墨邊緣貫穿破洞
- * - 50%～26%（重損）：破洞擴大、邊緣缺角剝落、焦黑燻煙
+ * 確定性重繪建築區塊的完整累計損傷貼圖：
+ * 1. 先繪製去背後的建築原圖 (`baseCanvas`)
+ * 2. 依序重繪 `bundle.cracks` 全部歷史蜘蛛網裂紋與燻煙 (`source-atop`)
+ * 3. 依序針對 `bundle.holes` 全部歷史破洞繪製深焦墨邊緣 (`source-atop`) 並以 `destination-out` 永久挖空
+ * 確保任何受擊破洞只會持續累積擴大，在壓垮清空前絕不復原消失。
+ */
+export function redrawCoverDamage(bundle: CoverMeshBundle): void {
+  const ctx = bundle.cardCtx;
+  const w = bundle.cardCanvas.width;
+  const h = bundle.cardCanvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(bundle.baseCanvas, 0, 0);
+
+  if (
+    bundle.damageTier === 0 &&
+    bundle.cracks.length === 0 &&
+    bundle.holes.length === 0
+  ) {
+    bundle.dirtyDamageTex = false;
+    bundle.cardTexture.needsUpdate = true;
+    return;
+  }
+
+  ctx.save();
+
+  // 1. 依序重畫所有累積龜裂與焦黑燻煙
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.strokeStyle = 'rgba(20, 15, 11, 0.92)';
+  ctx.lineCap = 'round';
+  for (const crack of bundle.cracks) {
+    const rand = seededRand(crack.seed);
+    const cx = crack.u * w;
+    const cy = crack.v * h;
+    const rays = crack.rays;
+    for (let i = 0; i < rays; i++) {
+      const ang = (i / rays) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+      const len = crack.radius * (1.7 + rand() * 1.55);
+      const midR = len * 0.52;
+      const mx = cx + Math.cos(ang + 0.16) * midR;
+      const my = cy + Math.sin(ang + 0.16) * midR;
+      const ex = cx + Math.cos(ang - 0.12) * len;
+      const ey = cy + Math.sin(ang - 0.12) * len;
+      ctx.lineWidth = bundle.damageTier >= 2 ? 3.8 : 2.8;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      if (i % 2 === 0) {
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(
+          cx + Math.cos(ang + 0.55) * midR * 0.92,
+          cy + Math.sin(ang + 0.55) * midR * 0.92,
+        );
+        ctx.stroke();
+      }
+    }
+
+    const scorch = ctx.createRadialGradient(
+      cx,
+      cy,
+      crack.radius * 0.55,
+      cx,
+      cy,
+      crack.radius * 1.85,
+    );
+    scorch.addColorStop(0, 'rgba(18, 13, 10, 0.68)');
+    scorch.addColorStop(0.55, 'rgba(26, 20, 15, 0.3)');
+    scorch.addColorStop(1, 'rgba(26, 20, 15, 0)');
+    ctx.fillStyle = scorch;
+    ctx.beginPath();
+    ctx.arc(cx, cy, crack.radius * 1.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. 依序挖出全部累積破洞並為尚未鏤空的洞緣描上深焦墨輪廓
+  for (const hole of bundle.holes) {
+    const cx = hole.u * w;
+    const cy = hole.v * h;
+    const verts = hole.ringPts.length;
+    const pts: Array<[number, number]> = [];
+    for (let v = 0; v < verts; v++) {
+      const a = (v / verts) * Math.PI * 2;
+      const rr = hole.radius * hole.ringPts[v];
+      pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+    }
+
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.strokeStyle = '#140f0c';
+    ctx.lineWidth = 8.5;
+    ctx.beginPath();
+    pts.forEach(([px, py], idx) =>
+      idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py),
+    );
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    pts.forEach(([px, py], idx) =>
+      idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py),
+    );
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+  bundle.dirtyDamageTex = false;
+  bundle.cardTexture.needsUpdate = true;
+}
+
+/**
+ * 記錄每次受擊於持久化 `holes` / `cracks` 陣列，並於 0.06s 節流窗口外重繪 CanvasTexture。
+ * 即使在 0.06s 節流期內受到連射，座標仍完整保存並標記 `dirtyDamageTex = true`，稍後由 `flushPendingCoverDamage` 補畫。
  */
 export function paintCoverDamage(
   bundle: CoverMeshBundle,
@@ -456,144 +600,84 @@ export function paintCoverDamage(
   nowSec = 0,
 ): void {
   const tierChanged = tier > bundle.damageTier;
-  if (!tierChanged && nowSec - bundle.lastDamageTexAt < 0.12) {
-    return;
-  }
-  bundle.lastDamageTexAt = nowSec;
   if (tier > bundle.damageTier) {
     bundle.damageTier = tier;
   }
 
-  const ctx = bundle.cardCtx;
-  const w = bundle.cardCanvas.width;
-  const h = bundle.cardCanvas.height;
+  const u = Math.max(0.14, Math.min(0.86, hitU));
+  const v = Math.max(0.14, Math.min(0.86, hitV));
+  const seed = Math.round(
+    u * 997 + v * 577 + bundle.holes.length * 131 + tier * 53 + 17,
+  );
+  const rand = seededRand(seed);
+  const radius =
+    tier === 0
+      ? 18 + rand() * 7
+      : tier === 1
+        ? 25 + rand() * 9
+        : tier === 2
+          ? 34 + rand() * 11
+          : 44 + rand() * 13;
 
-  // Restore clean base layer then stamp cumulative damage up to current tier
-  ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(bundle.baseCanvas, 0, 0);
+  bundle.holes.push({
+    u,
+    v,
+    radius,
+    seed,
+    ringPts: makeJaggedRingPts(seed + 19),
+  });
+  bundle.cracks.push({
+    u,
+    v,
+    radius,
+    seed: seed + 7,
+    rays: 5 + tier * 2,
+  });
 
-  if (bundle.damageTier === 0) {
-    bundle.cardTexture.needsUpdate = true;
-    return;
-  }
-
-  const rand = seededRand(Math.round(hitU * 997 + hitV * 313 + bundle.damageTier * 91));
-  const cx = Math.max(0.18, Math.min(0.82, hitU)) * w;
-  const cy = Math.max(0.18, Math.min(0.82, hitV)) * h;
-
-  const holes: Array<{ x: number; y: number; r: number }> = [
-    { x: cx, y: cy, r: bundle.damageTier === 1 ? 26 : bundle.damageTier === 2 ? 42 : 58 },
-  ];
-  if (bundle.damageTier >= 2) {
-    holes.push({
-      x: w * (0.28 + rand() * 0.44),
-      y: h * (0.3 + rand() * 0.42),
-      r: bundle.damageTier === 2 ? 28 : 44,
+  // 跨越重損／瀕毀階段時額外於屋角或邊緣崩出 1 處碎裂缺口（僅加一次，永久保留）
+  if (tierChanged && tier >= 2) {
+    const chipSeed = 4099 + tier * 173 + bundle.holes.length * 29;
+    const chipRand = seededRand(chipSeed);
+    const edgeU =
+      tier === 2
+        ? chipRand() < 0.5
+          ? 0.16 + chipRand() * 0.16
+          : 0.68 + chipRand() * 0.16
+        : 0.22 + chipRand() * 0.56;
+    const edgeV = 0.14 + chipRand() * 0.2;
+    const chipRadius = 22 + chipRand() * 14;
+    bundle.holes.push({
+      u: edgeU,
+      v: edgeV,
+      radius: chipRadius,
+      seed: chipSeed,
+      ringPts: makeJaggedRingPts(chipSeed + 11, 9),
+    });
+    bundle.cracks.push({
+      u: edgeU,
+      v: edgeV,
+      radius: chipRadius * 0.9,
+      seed: chipSeed + 23,
+      rays: 6,
     });
   }
-  if (bundle.damageTier >= 3) {
-    holes.push({
-      x: w * (0.22 + rand() * 0.56),
-      y: h * (0.22 + rand() * 0.54),
-      r: 36,
-    });
+
+  bundle.dirtyDamageTex = true;
+
+  if (tierChanged || nowSec - bundle.lastDamageTexAt >= 0.06) {
+    bundle.lastDamageTexAt = nowSec;
+    redrawCoverDamage(bundle);
   }
+}
 
-  // 1. Draw spiderweb deep-ink cracks around impact sites (masked to existing pixels via source-atop)
-  ctx.save();
-  ctx.globalCompositeOperation = 'source-atop';
-  ctx.strokeStyle = 'rgba(20, 15, 11, 0.92)';
-  ctx.lineCap = 'round';
-  for (const hole of holes) {
-    const rays = 6 + bundle.damageTier * 2;
-    for (let i = 0; i < rays; i++) {
-      const ang = (i / rays) * Math.PI * 2 + (rand() - 0.5) * 0.45;
-      const len = hole.r * (1.7 + rand() * 1.6);
-      const midR = len * 0.52;
-      const mx = hole.x + Math.cos(ang + 0.16) * midR;
-      const my = hole.y + Math.sin(ang + 0.16) * midR;
-      const ex = hole.x + Math.cos(ang - 0.12) * len;
-      const ey = hole.y + Math.sin(ang - 0.12) * len;
-      ctx.lineWidth = bundle.damageTier >= 2 ? 4.2 : 3.0;
-      ctx.beginPath();
-      ctx.moveTo(hole.x, hole.y);
-      ctx.lineTo(mx, my);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
-
-      // Secondary web ring link
-      if (i % 2 === 0) {
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.moveTo(mx, my);
-        ctx.lineTo(
-          hole.x + Math.cos(ang + 0.55) * midR * 0.92,
-          hole.y + Math.sin(ang + 0.55) * midR * 0.92,
-        );
-        ctx.stroke();
-      }
-    }
-
-    // Scorch ink halo around hole perimeter
-    const scorch = ctx.createRadialGradient(
-      hole.x,
-      hole.y,
-      hole.r * 0.65,
-      hole.x,
-      hole.y,
-      hole.r * 1.9,
-    );
-    scorch.addColorStop(0, 'rgba(18, 13, 10, 0.72)');
-    scorch.addColorStop(0.55, 'rgba(26, 20, 15, 0.34)');
-    scorch.addColorStop(1, 'rgba(26, 20, 15, 0)');
-    ctx.fillStyle = scorch;
-    ctx.beginPath();
-    ctx.arc(hole.x, hole.y, hole.r * 1.9, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Heavy battle chip notch at top/side corners for >= 2 damage tier
-  if (bundle.damageTier >= 2) {
-    ctx.globalCompositeOperation = 'destination-out';
-    for (let c = 0; c < (bundle.damageTier === 3 ? 4 : 2); c++) {
-      const edgeX = c % 2 === 0 ? w * (0.12 + rand() * 0.25) : w * (0.65 + rand() * 0.24);
-      const edgeY = h * (0.1 + rand() * 0.24);
-      ctx.beginPath();
-      ctx.arc(edgeX, edgeY, 22 + rand() * 18, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // 2. Carve jagged see-through holes (destination-out) & rim them in deep ink
-  for (const hole of holes) {
-    const pts: Array<[number, number]> = [];
-    const verts = 11;
-    for (let v = 0; v < verts; v++) {
-      const a = (v / verts) * Math.PI * 2;
-      const rr = hole.r * (0.68 + rand() * 0.5);
-      pts.push([hole.x + Math.cos(a) * rr, hole.y + Math.sin(a) * rr]);
-    }
-
-    // Deep charred rim first on source-atop
-    ctx.globalCompositeOperation = 'source-atop';
-    ctx.strokeStyle = '#140f0c';
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-    ctx.closePath();
-    ctx.stroke();
-
-    // Carve transparent interior revealing sky/backdrop behind cover
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = '#000';
-    ctx.beginPath();
-    pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.restore();
-  bundle.cardTexture.needsUpdate = true;
+export function flushPendingCoverDamage(
+  bundle: CoverMeshBundle,
+  nowSec: number,
+): void {
+  if (!bundle.dirtyDamageTex) return;
+  if (nowSec - bundle.lastDamageTexAt < 0.06) return;
+  bundle.lastDamageTexAt = nowSec;
+  redrawCoverDamage(bundle);
 }
 
 /**
@@ -1391,6 +1475,9 @@ export function createDestructibleMesh(
     tier: spec.tier,
     damageTier: 0,
     lastDamageTexAt: -10,
+    holes: [],
+    cracks: [],
+    dirtyDamageTex: false,
     isBackgroundLayer: spec.isBackgroundLayer,
     brightness,
     halfWidth: spec.halfWidth,
@@ -1404,11 +1491,9 @@ export function createDestructibleMesh(
   // Load real flood-filled cutout image and paint this block's UV slice
   void loadCutoutInkTexture(spec.assetKey).then((sourceCanvas) => {
     renderUvSliceIntoBlockCanvas(cardCanvas, baseCanvas, sourceCanvas, spec.uvRect, brightness);
-    // Re-apply current damage tier if player already damaged this block before load settled
-    if (bundle.damageTier > 0) {
-      const savedTier = bundle.damageTier;
-      bundle.damageTier = 0;
-      paintCoverDamage(bundle, savedTier, 0.5, 0.5, 99);
+    // Re-apply all accumulated cracks & holes if player hit this block before load settled
+    if (bundle.holes.length > 0 || bundle.cracks.length > 0 || bundle.damageTier > 0) {
+      redrawCoverDamage(bundle);
     } else {
       cardTexture.needsUpdate = true;
     }

@@ -20,11 +20,6 @@ import {
   BUNKER_WAVE_SIZE,
   CRIT_DAMAGE_MULT,
   FURY_BUFF_DURATION,
-  JUMP_APEX_DURATION,
-  JUMP_APEX_VEL_THRESHOLD,
-  JUMP_BUFFER_SEC,
-  JUMP_GRAVITY,
-  JUMP_VEL_Y,
   QI_WIDTH_SPECS,
   clampBunkerCoverHits,
   computeComboCritChance,
@@ -67,6 +62,7 @@ import {
   createBunkerGalleryTextures,
   createDestructibleMesh,
   disposeCoverBundle,
+  flushPendingCoverDamage,
   paintCoverDamage,
   type AmbushSpotSpec,
   type BunkerGalleryTextures,
@@ -470,11 +466,7 @@ export class BunkerBattleEngine {
 
   private playerX = 0;
   private playerVelX = 0;
-  private airborneVelX = 0;
-  private playerY = 0;
-  private playerVelY = 0;
-  private apexHangTimer = 0;
-  private jumpBufferTimer = 0;
+  private readonly playerY = 0;
   private moveLeft = false;
   private moveRight = false;
   private touchLeft = false;
@@ -867,13 +859,11 @@ export class BunkerBattleEngine {
   }
 
   public triggerJump(): void {
-    if (this.ended || this.paused) return;
-    this.jumpBufferTimer = JUMP_BUFFER_SEC;
+    this.triggerDodgeRoll();
   }
 
   public triggerDodgeRoll(explicitDir?: -1 | 1): boolean {
     if (this.disposed || this.ended || this.paused || this.hp <= 0) return false;
-    if (this.playerY > 0.02 || this.playerVelY > 0.02) return false;
     if (this.rollTimer > 0 || this.rollCooldownTimer > 0) return false;
 
     const inputDir =
@@ -892,7 +882,8 @@ export class BunkerBattleEngine {
       this.playerInvulnTimer,
       BUNKER_ROLL_INVULN_SEC,
     );
-    this.playerVelX = dir * 16.8;
+    // 翻滾距離縮短 1/3（16.8 * 2/3 = 11.2）
+    this.playerVelX = dir * 11.2;
 
     soundEngine.playDodgeRoll();
     _v1.set(this.playerX, 0.12, PLAYER_Z);
@@ -1090,7 +1081,7 @@ export class BunkerBattleEngine {
     } else if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) {
-        this.triggerJump();
+        this.triggerDodgeRoll();
       }
     } else if (!e.repeat && (e.code === 'KeyQ' || e.code === 'Digit1')) {
       this.useHealPotion();
@@ -1384,12 +1375,6 @@ export class BunkerBattleEngine {
   }
 
   private updatePlayer(dt: number): void {
-    const wasGrounded = this.playerY === 0 && this.playerVelY === 0;
-
-    if (this.jumpBufferTimer > 0) {
-      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
-    }
-
     if (this.rollTimer > 0) {
       this.rollTimer = Math.max(0, this.rollTimer - dt);
       this.rollAfterimageAccum += dt;
@@ -1399,7 +1384,8 @@ export class BunkerBattleEngine {
           this.spawnRollAfterimage();
         }
       }
-      this.playerVelX = this.rollDir * 16.5;
+      // 翻滾距離與速度縮短 1/3（16.5 * 2/3 = 11.0）
+      this.playerVelX = this.rollDir * 11.0;
       this.playerX = THREE.MathUtils.clamp(
         this.playerX + this.playerVelX * dt,
         -BUNKER_PLAYER_HALF_X,
@@ -1408,7 +1394,7 @@ export class BunkerBattleEngine {
       if (this.rollTimer === 0) {
         this.playerVelX *= 0.45;
       }
-    } else if (wasGrounded) {
+    } else {
       const input =
         (this.moveRight || this.touchRight ? 1 : 0) -
         (this.moveLeft || this.touchLeft ? 1 : 0);
@@ -1422,77 +1408,26 @@ export class BunkerBattleEngine {
         this.playerVelX = 0;
       }
 
-      if (this.jumpBufferTimer > 0) {
-        this.jumpBufferTimer = 0;
-        this.playerY = 0;
-        this.playerVelY = JUMP_VEL_Y;
-        this.apexHangTimer = 0;
-        this.airborneVelX = this.playerVelX;
-        soundEngine.playJump();
-        _v1.set(this.playerX, 0.08, PLAYER_Z);
-        this.spawnGroundWindRing(_v1, 3.2, 0xa8f0f6);
+      this.playerX = THREE.MathUtils.clamp(
+        this.playerX + this.playerVelX * dt,
+        -BUNKER_PLAYER_HALF_X,
+        BUNKER_PLAYER_HALF_X,
+      );
+      if (
+        (this.playerX <= -BUNKER_PLAYER_HALF_X && this.playerVelX < 0) ||
+        (this.playerX >= BUNKER_PLAYER_HALF_X && this.playerVelX > 0)
+      ) {
+        this.playerVelX = 0;
       }
     }
 
-    if (this.rollTimer <= 0) {
-      if (this.playerY > 0 || this.playerVelY > 0) {
-        this.playerVelX = this.airborneVelX;
-        this.playerX = THREE.MathUtils.clamp(
-          this.playerX + this.airborneVelX * dt,
-          -BUNKER_PLAYER_HALF_X,
-          BUNKER_PLAYER_HALF_X,
-        );
-        if (
-          (this.playerX <= -BUNKER_PLAYER_HALF_X && this.airborneVelX < 0) ||
-          (this.playerX >= BUNKER_PLAYER_HALF_X && this.airborneVelX > 0)
-        ) {
-          this.airborneVelX = 0;
-          this.playerVelX = 0;
-        }
-
-        let g = JUMP_GRAVITY;
-        if (
-          Math.abs(this.playerVelY) < JUMP_APEX_VEL_THRESHOLD &&
-          this.apexHangTimer < JUMP_APEX_DURATION
-        ) {
-          g = JUMP_GRAVITY * 0.5;
-          this.apexHangTimer += dt;
-        }
-        this.playerVelY -= g * dt;
-        this.playerY += this.playerVelY * dt;
-        if (this.playerY <= 0) {
-          this.playerY = 0;
-          this.playerVelY = 0;
-          this.apexHangTimer = 0;
-          this.airborneVelX = 0;
-        }
-      } else {
-        this.playerX = THREE.MathUtils.clamp(
-          this.playerX + this.playerVelX * dt,
-          -BUNKER_PLAYER_HALF_X,
-          BUNKER_PLAYER_HALF_X,
-        );
-        if (
-          (this.playerX <= -BUNKER_PLAYER_HALF_X && this.playerVelX < 0) ||
-          (this.playerX >= BUNKER_PLAYER_HALF_X && this.playerVelX > 0)
-        ) {
-          this.playerVelX = 0;
-        }
-      }
-    }
-
-    this.swordsman.root.position.set(this.playerX, this.playerY, PLAYER_Z);
-    this.swordsman.shadow.position.y = (0.03 - this.playerY) / HERO_SCALE;
-    const shadowScale = Math.max(0.58, 1 - this.playerY * 0.22);
-    this.swordsman.shadow.scale.setScalar(shadowScale);
-    this.swordsman.shadowMat.opacity = Math.max(0.24, 0.56 - this.playerY * 0.16);
+    this.swordsman.root.position.set(this.playerX, 0, PLAYER_Z);
+    this.swordsman.shadow.position.y = 0.03 / HERO_SCALE;
+    this.swordsman.shadow.scale.setScalar(1);
+    this.swordsman.shadowMat.opacity = 0.56;
 
     // Boot ink dust puffs while running
-    if (
-      this.rollTimer <= 0 &&
-      this.playerY <= 0.01 &&
-      Math.abs(this.playerVelX) > 3.2
-    ) {
+    if (this.rollTimer <= 0 && Math.abs(this.playerVelX) > 3.2) {
       this.runDustAccum += dt;
       if (this.runDustAccum >= 0.085) {
         this.runDustAccum = 0;
@@ -1517,8 +1452,8 @@ export class BunkerBattleEngine {
       {
         elapsed: this.elapsed,
         velX: this.playerVelX,
-        isAirborne: this.playerY > 0.01 || this.playerVelY > 0,
-        velY: this.playerVelY,
+        isAirborne: false,
+        velY: 0,
         furyActive: this.furyTimer > 0,
         recoil: this.swordRecoil,
         aimPoint: this.ended ? null : this.aimPoint,
@@ -1607,11 +1542,7 @@ export class BunkerBattleEngine {
         const peekingOverOwn =
           aimedCover.id === e.coverId &&
           (e.state === 'peek_out' || e.state === 'peek_return');
-        const shootingOverLowCover =
-          this.playerY > 0.55 &&
-          aimedCover.spec.y <= 0.1 &&
-          aimedCover.spec.height <= 2.65;
-        if (!inWindow && !peekingOverOwn && !shootingOverLowCover) {
+        if (!inWindow && !peekingOverOwn) {
           continue;
         }
       }
@@ -2169,6 +2100,8 @@ export class BunkerBattleEngine {
         }
         continue;
       }
+
+      flushPendingCoverDamage(c.bundle, t);
 
       const ratio = c.hp / Math.max(1, c.maxHp);
       const isHeavy = ratio <= 0.5 || c.damageTier >= 2;
@@ -3122,11 +3055,7 @@ export class BunkerBattleEngine {
           const atk = ep.attack;
           this.disposeEnemyProjectileAt(i);
 
-          if (
-            this.playerInvulnTimer <= 0 &&
-            distToHero <= 1.65 &&
-            this.playerY <= 1.25
-          ) {
+          if (this.playerInvulnTimer <= 0 && distToHero <= 1.65) {
             this.applyPlayerDamage(atk);
             if (this.ended) return;
           }
@@ -3310,16 +3239,6 @@ export class BunkerBattleEngine {
             continue;
           }
 
-          if (
-            this.playerY > 0.55 &&
-            h.cover.spec.y <= 0.1 &&
-            h.cover.spec.height <= 2.65 &&
-            p.targetId !== null &&
-            p.prevPos.y > h.cover.spec.y + h.cover.spec.height * 0.72
-          ) {
-            continue;
-          }
-
           p.hitCoverIds.add(h.cover.id);
           _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
           this.damageCover(h.cover, _hitPt.clone(), p.damage);
@@ -3352,18 +3271,14 @@ export class BunkerBattleEngine {
           if (h.enemy.state === 'hiding' && h.enemy.coverId !== null) {
             const c = this.coverById.get(h.enemy.coverId);
             if (c && !c.destroyed) {
-              const jumpedOverLow =
-                this.playerY > 0.55 && c.spec.y <= 0.1 && c.spec.height <= 2.65;
-              if (!jumpedOverLow) {
-                _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
-                const shieldedX =
-                  Math.abs(_hitPt.x - c.spec.x) <= c.spec.halfWidth * 0.92;
-                const shieldedY =
-                  _hitPt.y >= c.spec.y &&
-                  _hitPt.y <= c.spec.y + c.spec.height * 0.96;
-                if (shieldedX && shieldedY && !p.canSweepMultiple) {
-                  continue;
-                }
+              _hitPt.lerpVectors(p.prevPos, p.pos, h.t);
+              const shieldedX =
+                Math.abs(_hitPt.x - c.spec.x) <= c.spec.halfWidth * 0.92;
+              const shieldedY =
+                _hitPt.y >= c.spec.y &&
+                _hitPt.y <= c.spec.y + c.spec.height * 0.96;
+              if (shieldedX && shieldedY && !p.canSweepMultiple) {
+                continue;
               }
             }
           }

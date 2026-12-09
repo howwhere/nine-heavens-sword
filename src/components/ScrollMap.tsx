@@ -460,10 +460,10 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             <div className="text-[#e2cfab] font-semibold tracking-wider mb-1">
               御劍操控
             </div>
-            <div>A / D 或 ← / →　橫移 · 空白鍵跳躍</div>
+            <div>A / D 或 ← / →　橫移 · 空白鍵 躍(塔)/閃(秘境)</div>
             <div>滑鼠瞄準 · 按住左鍵連發劍氣</div>
             <div>Q / 1 回血丹 · E / 2 暴氣散</div>
-            <div>秘境：Shift/雙擊翻滾 · 右鍵/F 五雷符</div>
+            <div>秘境：Space/Shift翻滾 · 右鍵/F五雷符</div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
