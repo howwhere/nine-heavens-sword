@@ -4,19 +4,19 @@
 export const IS_OFFLINE_BUILD: boolean =
   typeof __OFFLINE_SINGLEFILE__ !== 'undefined' && __OFFLINE_SINGLEFILE__;
 
-export const OFFLINE_DOWNLOAD_PATH = '/sanjie-yujian-offline.html';
+export const OFFLINE_DOWNLOAD_PATH = './sanjie-yujian-offline.html';
 export const OFFLINE_DOWNLOAD_FILENAME = '三界御劍行-離線單檔版.html';
 
 /**
  * 自訂《三界九天圖》直向長卷底圖網址。
- * 離線單檔版會自動注入 Base64 內嵌古卷原圖；線上版使用隨附古卷圖檔，
+ * 離線單檔版會自動注入 Base64 內嵌古卷原圖；線上版使用隨附古卷圖檔（採相對路徑相容 GitHub Pages 子目錄），
  * 若改為空字串 "" 或載入失敗則自動切換為內建程式化手繪水墨古卷。
  */
 export const CUSTOM_MAP_URL: string =
   typeof __EMBEDDED_MAP_DATA_URL__ !== 'undefined' &&
   __EMBEDDED_MAP_DATA_URL__.length > 0
     ? __EMBEDDED_MAP_DATA_URL__
-    : '/assets/aistudio/33___73ced14d.jpg';
+    : './assets/aistudio/33___73ced14d.jpg';
 
 export type GameMode = 'tower' | 'bunker';
 

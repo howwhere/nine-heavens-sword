@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: './',
     define: {
       __OFFLINE_SINGLEFILE__: 'false',
       __EMBEDDED_MAP_DATA_URL__: '""',
