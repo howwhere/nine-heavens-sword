@@ -40,27 +40,27 @@ export const ControlsGuideContent: React.FC = () => {
 
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[#2b2217]">登塔・御空跳躍</span>
-              <KeyCap>Space 空白鍵</KeyCap>
+              <span className="font-bold text-[#2b2217]">精準瞄準・要害 1.5× 重擊</span>
+              <KeyCap>準星鎖定頭顱</KeyCap>
             </div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              僅於「九天登仙」登塔模式生效，起跳騰空越過妖彈；「秘境伏魔」模式空白鍵改為禦風翻滾（無跳躍）。
+              雙模式皆依妖魔真實軀幹計算垂直受擊判定；劍氣命中頭顱上段（頂部 28%）將觸發 <strong className="text-[#8c231c]">要害 1.5 倍傷害</strong>！
             </p>
           </div>
 
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[#2b2217]">八卦準星・御劍連發</span>
+              <span className="font-bold text-[#2b2217]">八卦準星・御劍劈彈</span>
               <KeyCap>滑鼠游標 / 左鍵</KeyCap>
             </div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              長按左鍵（或於設定開啟單擊切換自動連發）射出月牙劍氣；可於空中直接劈散來襲的敵方妖氣彈！
+              長按左鍵（或開啟單擊連發）射出月牙劍氣；可凌空劈散小怪妖氣彈。第 9 關魔王之暗金紫環<strong className="text-[#8c231c]">霸體魔彈不可劈散</strong>，須以走位、翻滾或五雷符應對！
             </p>
           </div>
 
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[#8c231c]">秘境・禦風翻滾</span>
+              <span className="font-bold text-[#8c231c]">雙模式・禦風翻滾</span>
               <div className="flex gap-1">
                 <KeyCap>空白鍵</KeyCap>
                 <KeyCap>Shift</KeyCap>
@@ -68,7 +68,7 @@ export const ControlsGuideContent: React.FC = () => {
               </div>
             </div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              貼地前滾翻閃避並拖出 3 道水墨殘影，附帶 <strong className="text-[#8c231c]">0.35 秒無敵幀</strong>（冷卻 1.6 秒），可於仙府設定開關雙擊觸發。
+              「九天登仙」與「秘境伏魔」雙模式統一為貼地前滾翻（無跳躍），拖出 3 道水墨殘影並附帶 <strong className="text-[#8c231c]">0.35 秒無敵幀</strong>（冷卻 1.6 秒）。
             </p>
           </div>
 
@@ -111,15 +111,15 @@ export const ControlsGuideContent: React.FC = () => {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5">
-            <div className="font-bold text-[#2b2217] mb-1">戰場拖曳瞄準與連射</div>
+            <div className="font-bold text-[#2b2217] mb-1">全螢幕橫屏與拖曳連射</div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              單指於戰場畫面上滑動瞄準目標，按住即自動連續發射劍氣，放開即停。
+              單指拖曳瞄準並自動連發劍氣；點擊「全螢幕」可一鍵啟用橫屏視野與螢幕恆亮。
             </p>
           </div>
           <div className="bg-[#f5eedc] border border-[#cfb98e] p-2.5">
             <div className="font-bold text-[#2b2217] mb-1">方正硃砂快捷按鈕</div>
             <p className="text-[11px] text-[#5e4e3a] leading-relaxed">
-              左下／右下配備「◀ / ▶」橫移；登塔模式配「躍」跳躍，秘境模式統一改為硃砂「閃」（禦風翻滾）與「雷」（五雷轟頂符）專鈕。
+              左下／右下配備「◀ / ▶」橫移；雙模式統一配備硃砂「閃」（禦風翻滾），秘境模式並保留安全間距配置「雷」（五雷轟頂符）。
             </p>
           </div>
         </div>
@@ -138,20 +138,20 @@ export const ControlsGuideContent: React.FC = () => {
         </div>
         <ul className="space-y-2 text-[11.5px] text-[#4a3e2e] leading-relaxed">
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#231b13]">每關隨機 6～10 座建築與「藏寶微光」：</strong>
-            每次踏入秘境皆依三層景深抽籤配置 6～10 座不重疊水墨建築（含鏡像變化與漸進龜裂破洞）；其中 2～3 座散發金翠「藏寶微光」，毀掉客棧一樓或牌坊雙柱將觸發階梯式連鎖切底崩塌，該處狙擊妖魔亦會立刻墜地轉為衝刺怪！
+            <strong className="text-[#231b13]">16 處 2.5D 立體街景與「藏寶微光」：</strong>
+            每次踏入秘境皆自 4 套校準古街版型隨機抽選並支援左右鏡像（含客棧 5 區、牌坊 3 區、茶肆 2 區與 6 件街景）；其中 2～3 處散發金翠「藏寶微光」，毀掉客棧一樓或牌坊雙柱將觸發階梯式連鎖切底崩塌，該處狙擊妖魔亦會立刻墜地轉為衝刺怪！
           </li>
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#231b13]">兩階段打物掉寶（半血噴法寶・崩塌噴靈石）：</strong>
-            打至 <strong className="text-[#8c231c]">50% 氣血以下</strong> 即提前掉出戰術法寶（微光藏寶閣 100% 必掉）：
+            <strong className="text-[#231b13]">精準藏寶掉寶（微光閣半血噴法寶・崩塌噴靈石）：</strong>
+            唯有帶金翠「藏寶微光」之建築打至 <strong className="text-[#8c231c]">50% 氣血以下</strong> 時 100% 噴出戰術法寶（普通建物半血不噴）：
             <span className="text-[#0c6c78] font-bold"> 三才散射訣</span>（8 秒三向劍氣）或
-            <span className="text-[#217a4d] font-bold"> 甘露果</span>（回復 25% 氣血）；徹底擊垮建物則掉落
+            <span className="text-[#217a4d] font-bold"> 甘露果</span>（回復 25% 氣血）；徹底擊垮建物則有機會掉落
             <span className="text-[#9e6910] font-bold"> 靈石袋</span>（+10 靈石）或
             <span className="text-[#8c231c] font-bold"> 天雷符卷</span>（+1 五雷轟頂符）。
           </li>
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#8c231c]">過關連鎖震垮・拆城破陣賞與夷為平地賞：</strong>
-            全數妖魔清剿瞬間，場上剩餘完好建築將自下而上連鎖轟然震垮並噴出折半靈石飛入體內！若戰中手動破壞率達 80% 贈「拆城破陣賞」，<strong className="text-[#8c231c]">100% 全手動夷平</strong> 再加贈「夷為平地賞」。遇擲彈怪丟出拋物線妖火罐時，請留意地面紅警圈並按空白鍵／Shift 禦風翻滾閃避。
+            <strong className="text-[#8c231c]">九天魔尊魔王戰與破陣獎賞：</strong>
+            第 9 關魔尊會左右主動遊走閃避，發射不可劈散的「霸體魔彈」與半血「五連斜掃彈幕」，請善用 A/D 走位、Space/Shift 翻滾無敵幀與胸口 3× 弱點破陣！過關時剩餘建物連鎖震垮噴發折半靈石，手動破壞率達 80% 贈「拆城破陣賞」，100% 全拆再贈「夷為平地賞」。
           </li>
         </ul>
       </section>

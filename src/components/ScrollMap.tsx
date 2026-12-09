@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Backpack, BookOpen, Download, KeyRound, Settings, Shield } from 'lucide-react';
+import { Backpack, BookOpen, Download, KeyRound, Maximize2, Minimize2, Settings, Shield } from 'lucide-react';
 import {
   CUSTOM_MAP_URL,
   OFFLINE_DOWNLOAD_FILENAME,
@@ -34,6 +34,7 @@ interface ScrollMapProps {
   spiritStones: number;
   statPoints: number;
   bunkerClearedCount: number;
+  isFullscreen: boolean;
   onAscendComplete: () => void;
   onSelectStage: (stageId: number) => void;
   onEnterStage: (stageId: number) => void;
@@ -42,6 +43,7 @@ interface ScrollMapProps {
   onOpenTransfer: () => void;
   onOpenSettings: () => void;
   onOpenControlsGuide: () => void;
+  onToggleFullscreen: () => void;
   onHardReset: () => void;
 }
 
@@ -59,6 +61,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   spiritStones,
   statPoints,
   bunkerClearedCount,
+  isFullscreen,
   onAscendComplete,
   onSelectStage,
   onEnterStage,
@@ -67,6 +70,7 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
   onOpenTransfer,
   onOpenSettings,
   onOpenControlsGuide,
+  onToggleFullscreen,
   onHardReset,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -460,10 +464,10 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             <div className="text-[#e2cfab] font-semibold tracking-wider mb-1">
               御劍操控
             </div>
-            <div>A / D 或 ← / →　橫移 · 空白鍵 躍(塔)/閃(秘境)</div>
-            <div>滑鼠瞄準 · 按住左鍵連發劍氣</div>
+            <div>A / D 或 ← / →　橫移 · Space / Shift 翻滾</div>
+            <div>滑鼠瞄準 · 按住左鍵連發（要害 1.5×）</div>
             <div>Q / 1 回血丹 · E / 2 暴氣散</div>
-            <div>秘境：Space/Shift翻滾 · 右鍵/F五雷符</div>
+            <div>秘境：右鍵 / F / 3 五雷符 · 劍氣可劈彈</div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -510,6 +514,20 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             >
               <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
               <span>設定</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[#e6d5b2] bg-[#14100d]/85 border border-[#e8bc52]/30 hover:border-[#e8bc52]/70 transition-colors cursor-pointer whitespace-nowrap"
+              aria-label={isFullscreen ? '退出全屏' : '切換全螢幕'}
+              title={isFullscreen ? '退出全屏 (ESC)' : '切換全螢幕'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+              )}
+              <span>{isFullscreen ? '退出全屏' : '全螢幕'}</span>
             </button>
           </div>
         </div>
@@ -611,6 +629,22 @@ export const ScrollMap: React.FC<ScrollMapProps> = ({
             >
               <Settings className="w-3.5 h-3.5 text-[#e8bc52]" />
               <span className="hidden sm:inline">設定</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="flex items-center gap-1 px-2 py-1 text-xs text-[#e8d6b0] border border-[#e8bc52]/35 hover:border-[#e8bc52]/75 cursor-pointer whitespace-nowrap"
+              aria-label={isFullscreen ? '退出全屏' : '切換全螢幕'}
+              title={isFullscreen ? '退出全屏' : '切換全螢幕'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+              )}
+              <span className="hidden sm:inline">
+                {isFullscreen ? '退出全屏' : '全螢幕'}
+              </span>
             </button>
           </div>
         </header>

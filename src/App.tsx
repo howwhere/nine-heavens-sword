@@ -25,8 +25,18 @@ import { CharacterHub, type LastClearReward } from './components/CharacterHub';
 import { ControlsGuideModal } from './components/ControlsGuideModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TransferModal } from './components/TransferModal';
+import { Smartphone } from 'lucide-react';
 import { soundEngine } from './game/audio';
 import { saveManager, type SaveData } from './game/saveManager';
+import {
+  acquireScreenWakeLock,
+  enterFullscreen,
+  isFullscreenActive,
+  isMobileTouchDevice,
+  isPortraitViewport,
+  releaseScreenWakeLock,
+  toggleFullscreen,
+} from './game/screenHelper';
 import type {
   BattlePlayerLoadout,
   StageClearResult,
@@ -87,10 +97,23 @@ export default function App() {
   const [transferOpen, setTransferOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [controlsGuideOpen, setControlsGuideOpen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    isFullscreenActive(),
+  );
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(() =>
+    isMobileTouchDevice(),
+  );
+  const [isPortrait, setIsPortrait] = useState<boolean>(() =>
+    isPortraitViewport(),
+  );
+  const [portraitPromptDismissed, setPortraitPromptDismissed] =
+    useState<boolean>(false);
 
   const clearTimerRef = useRef<number | null>(null);
   const levelUpTimerRef = useRef<number | null>(null);
   const battleLevelsGainedRef = useRef<number>(0);
+  const wasFullscreenRef = useRef<boolean>(isFullscreenActive());
+  const lastFullscreenExitAtRef = useRef<number>(0);
 
   // Persist v2 save data via abstracted SaveManager
   useEffect(() => {
@@ -102,12 +125,77 @@ export default function App() {
     soundEngine.setMuted(!saveData.soundEnabled);
   }, [saveData.soundEnabled]);
 
+  // Global fullscreen, orientation & viewport resize tracking
+  useEffect(() => {
+    const syncViewportState = () => {
+      const active = isFullscreenActive();
+      if (wasFullscreenRef.current && !active) {
+        lastFullscreenExitAtRef.current = performance.now();
+      }
+      wasFullscreenRef.current = active;
+      setIsFullscreen(active);
+      setIsMobileDevice(isMobileTouchDevice());
+      const portrait = isPortraitViewport();
+      setIsPortrait(portrait);
+      if (!portrait) {
+        setPortraitPromptDismissed(false);
+      }
+    };
+
+    syncViewportState();
+    document.addEventListener('fullscreenchange', syncViewportState);
+    document.addEventListener('webkitfullscreenchange', syncViewportState);
+    window.addEventListener('resize', syncViewportState);
+    window.addEventListener('orientationchange', syncViewportState);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', syncViewportState);
+      document.removeEventListener('webkitfullscreenchange', syncViewportState);
+      window.removeEventListener('resize', syncViewportState);
+      window.removeEventListener('orientationchange', syncViewportState);
+    };
+  }, []);
+
+  // Wake Lock during active battle (re-acquired on tab visibility return)
+  useEffect(() => {
+    const activeBattle =
+      gameState === 'BATTLE_SCREEN' &&
+      !settingsOpen &&
+      !transferOpen &&
+      !controlsGuideOpen;
+
+    if (!activeBattle) {
+      void releaseScreenWakeLock();
+      return;
+    }
+
+    void acquireScreenWakeLock();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void acquireScreenWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      void releaseScreenWakeLock();
+    };
+  }, [gameState, settingsOpen, transferOpen, controlsGuideOpen]);
+
   // PC shortcut: ESC toggles SettingsModal (or closes ControlsGuideModal) during BATTLE_SCREEN
+  // Guard against desktop ESC exiting fullscreen simultaneously triggering SettingsModal
   useEffect(() => {
     if (gameState !== 'BATTLE_SCREEN') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.repeat) return;
       if (transferOpen) return;
+      if (
+        wasFullscreenRef.current ||
+        isFullscreenActive() ||
+        performance.now() - lastFullscreenExitAtRef.current < 450
+      ) {
+        return;
+      }
       if (controlsGuideOpen) {
         e.preventDefault();
         setControlsGuideOpen(false);
@@ -201,6 +289,10 @@ export default function App() {
     );
   }, []);
 
+  const handleToggleFullscreen = useCallback(() => {
+    void toggleFullscreen(true);
+  }, []);
+
   const handleEnterStage = useCallback(
     (stageId: number) => {
       cancelClearTimer();
@@ -216,6 +308,9 @@ export default function App() {
       setBattleKey((k) => k + 1);
       setGameState('BATTLE_SCREEN');
       soundEngine.playSwordSlash();
+      if (isMobileTouchDevice()) {
+        void enterFullscreen(true);
+      }
     },
     [cancelClearTimer],
   );
@@ -235,6 +330,9 @@ export default function App() {
       setBattleKey((k) => k + 1);
       setGameState('BATTLE_SCREEN');
       soundEngine.playSwordSlash();
+      if (isMobileTouchDevice()) {
+        void enterFullscreen(true);
+      }
     },
     [cancelClearTimer],
   );
@@ -291,6 +389,9 @@ export default function App() {
     setBattleKey((k) => k + 1);
     setGameState('BATTLE_SCREEN');
     soundEngine.playSwordSlash();
+    if (isMobileTouchDevice()) {
+      void enterFullscreen(true);
+    }
   }, [cancelClearTimer]);
 
   const handleExpGain = useCallback((amount: number) => {
@@ -621,7 +722,7 @@ export default function App() {
     STAGES.find((s) => s.id === activeBattleStageId) ?? STAGES[0];
 
   return (
-    <main className="w-screen h-screen overflow-hidden relative bg-[#1d1814]">
+    <main className="w-screen h-[100dvh] overflow-hidden relative bg-[#1d1814]">
       {gameState === 'MAP_SCREEN' && (
         <ScrollMap
           unlockedStage={saveData.unlockedStage}
@@ -632,6 +733,7 @@ export default function App() {
           spiritStones={saveData.spiritStones}
           statPoints={saveData.statPoints}
           bunkerClearedCount={saveData.bunkerClearedStages.length}
+          isFullscreen={isFullscreen}
           onAscendComplete={handleAscendComplete}
           onSelectStage={setSelectedStage}
           onEnterStage={handleEnterStage}
@@ -643,6 +745,7 @@ export default function App() {
           onOpenTransfer={() => setTransferOpen(true)}
           onOpenSettings={handleOpenSettings}
           onOpenControlsGuide={handleOpenControlsGuide}
+          onToggleFullscreen={handleToggleFullscreen}
           onHardReset={handleHardReset}
         />
       )}
@@ -651,8 +754,10 @@ export default function App() {
         <BunkerStageMenu
           saveData={saveData}
           selectedBunkerStage={selectedBunkerStage}
+          isFullscreen={isFullscreen}
           onOpenSettings={handleOpenSettings}
           onOpenControlsGuide={handleOpenControlsGuide}
+          onToggleFullscreen={handleToggleFullscreen}
           onSelectBunkerStage={setSelectedBunkerStage}
           onEnterBunkerStage={handleEnterBunkerStage}
           onOpenHub={() => {
@@ -715,7 +820,9 @@ export default function App() {
           bunkerCoverHits={saveData.bunkerCoverHits}
           playerLevel={saveData.level}
           levelUpNotice={levelUpNotice}
+          isFullscreen={isFullscreen}
           onOpenSettings={handleOpenSettings}
+          onToggleFullscreen={handleToggleFullscreen}
           onReturnMap={handleReturnMap}
           onReturnBunkerMenu={handleOpenBunkerMenu}
           onOpenHub={handleOpenHubFromMap}
@@ -755,6 +862,47 @@ export default function App() {
         onClose={() => setTransferOpen(false)}
         onImportSave={handleImportSave}
       />
+
+      {/* 行動裝置直屏友善橫置引導遮罩（嚴禁使用 CSS rotate(90deg) 或 backdrop-filter） */}
+      {isMobileDevice && isPortrait && !portraitPromptDismissed && (
+        <div
+          className="fixed inset-0 z-[60] bg-[#14100c]/92 flex items-center justify-center p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="橫屏視野引導"
+        >
+          <div className="parchment-panel max-w-sm w-full p-6 text-center">
+            <div className="mx-auto w-12 h-12 bg-[#A83226] border border-[#f5dfa9]/70 flex items-center justify-center shadow mb-3">
+              <Smartphone className="w-6 h-6 text-[#fbf0d8] -rotate-90" />
+            </div>
+            <div className="text-[11px] font-bold tracking-[0.26em] text-[#8a5d1c]">
+              御劍畫境提示
+            </div>
+            <h2 className="font-brush text-2xl sm:text-3xl text-[#1E1B18] tracking-[0.12em] mt-1.5 leading-snug">
+              請將手機橫置以獲得最佳御劍視野
+            </h2>
+            <p className="text-xs text-[#4A443D] mt-2.5 leading-relaxed">
+              橫屏可完整展開左右戰場走位、秘境 16 處街景掩體與準星連射視野；轉橫後本提示將自動解除。
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void enterFullscreen(true)}
+                className="vermilion-brush-btn px-4 py-2 text-xs font-bold tracking-[0.14em] cursor-pointer whitespace-nowrap"
+              >
+                全螢幕並嘗試橫屏
+              </button>
+              <button
+                type="button"
+                onClick={() => setPortraitPromptDismissed(true)}
+                className="ink-brush-btn px-4 py-2 text-xs font-semibold tracking-[0.14em] cursor-pointer whitespace-nowrap"
+              >
+                暫時直屏遊玩
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

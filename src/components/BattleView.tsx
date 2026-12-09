@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Settings } from 'lucide-react';
 import type { GameMode, GameState, StageConfig } from '../data/stages';
 import {
   BUNKER_BACKDROP_BRIGHTNESS,
@@ -62,7 +62,9 @@ interface BattleViewProps {
   bunkerCoverHits?: number;
   playerLevel: number;
   levelUpNotice: LevelUpNotice | null;
+  isFullscreen?: boolean;
   onOpenSettings: () => void;
+  onToggleFullscreen?: () => void;
   onReturnMap: () => void;
   onReturnBunkerMenu?: () => void;
   onOpenHub: () => void;
@@ -97,7 +99,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
   bunkerCoverHits = BUNKER_COVER_DEFAULT_HITS,
   playerLevel,
   levelUpNotice,
+  isFullscreen = false,
   onOpenSettings,
+  onToggleFullscreen,
   onReturnMap,
   onReturnBunkerMenu,
   onOpenHub,
@@ -179,6 +183,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
     combo: 0,
     critChance: 0,
     autoFiring: false,
+    rollCooldown: 0,
+    rollMaxCooldown: 1.6,
   });
 
   const [bunkerMeta, setBunkerMeta] = useState<BunkerHudMeta | null>(() =>
@@ -260,8 +266,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
       }
       const p = elapsed / ft.lifeMs; // 0..1
       // Pop-bounce scale peaking early at p ~ 0.16
-      const isBigPop = ft.kind === 'comboCrit' || ft.kind === 'weakpoint';
-      const peakScale = isBigPop ? 1.34 : 1.22;
+      const isBigPop =
+        ft.kind === 'comboCrit' ||
+        ft.kind === 'weakpoint' ||
+        ft.kind === 'headshot';
+      const peakScale = isBigPop ? 1.32 : 1.22;
       const bounce =
         p < 0.18
           ? 0.78 + (p / 0.18) * (peakScale - 0.78)
@@ -269,7 +278,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       const liftDist =
         ft.kind === 'weakpoint'
           ? 66
-          : ft.kind === 'comboCrit'
+          : ft.kind === 'comboCrit' || ft.kind === 'headshot'
             ? 56
             : ft.kind === 'fury'
               ? 54
@@ -295,6 +304,21 @@ export const BattleView: React.FC<BattleViewProps> = ({
         ctx.lineWidth = 4.6;
         ctx.strokeText(ft.text, 0, 0);
         ctx.fillStyle = '#ff2424';
+        ctx.fillText(ft.text, 0, 0);
+        ctx.restore();
+        continue;
+      }
+
+      if (ft.kind === 'headshot') {
+        ctx.font =
+          '900 25px "Noto Serif TC", "Songti TC", "PMingLiU", serif';
+        ctx.strokeStyle = '#190804';
+        ctx.lineWidth = 6.8;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.strokeStyle = '#b82e18';
+        ctx.lineWidth = 3.4;
+        ctx.strokeText(ft.text, 0, 0);
+        ctx.fillStyle = '#ffd84d';
         ctx.fillText(ft.text, 0, 0);
         ctx.restore();
         continue;
@@ -462,6 +486,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
       combo: 0,
       critChance: 0,
       autoFiring: false,
+      rollCooldown: 0,
+      rollMaxCooldown: 1.6,
     });
     if (!isBunker) {
       setBunkerMeta(null);
@@ -474,8 +500,19 @@ export const BattleView: React.FC<BattleViewProps> = ({
       hudCanvas.width = Math.round(w * dpr);
       hudCanvas.height = Math.round(h * dpr);
     };
+    const handleViewportChange = () => {
+      syncHudCanvasSize();
+      engineRef.current?.resize();
+      requestAnimationFrame(() => {
+        syncHudCanvasSize();
+        engineRef.current?.resize();
+      });
+    };
     syncHudCanvasSize();
-    window.addEventListener('resize', syncHudCanvasSize);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('orientationchange', handleViewportChange);
+    document.addEventListener('fullscreenchange', handleViewportChange);
+    document.addEventListener('webkitfullscreenchange', handleViewportChange);
 
     const hudCtx = hudCanvas.getContext('2d');
     crosshairRef.current.x = mount.clientWidth * 0.5;
@@ -517,7 +554,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
             ? 950
             : ev.kind === 'weakpoint'
               ? 920
-              : ev.kind === 'comboCrit'
+              : ev.kind === 'comboCrit' || ev.kind === 'headshot'
                 ? 820
                 : FLOAT_LIFE_MS;
         list.push({
@@ -586,7 +623,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
     }
 
     return () => {
-      window.removeEventListener('resize', syncHudCanvasSize);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('orientationchange', handleViewportChange);
+      document.removeEventListener('fullscreenchange', handleViewportChange);
+      document.removeEventListener('webkitfullscreenchange', handleViewportChange);
       if (allCoversTimerRef.current !== null) {
         window.clearTimeout(allCoversTimerRef.current);
         allCoversTimerRef.current = null;
@@ -669,10 +709,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
   };
   const triggerRoll = (e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation();
-    if (isBunker && engineRef.current && 'triggerDodgeRoll' in engineRef.current) {
-      engineRef.current.triggerDodgeRoll();
+    if (!paused) {
+      engineRef.current?.triggerDodgeRoll();
     }
   };
+  const currentRollCooldown = isBunker
+    ? (bunkerMeta?.rollCooldown ?? 0)
+    : (hud.rollCooldown ?? 0);
 
   return (
     <div
@@ -757,8 +800,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
         />
       )}
 
-      {/* TOP HUD LAYER (Zero backdrop-filter over WebGL; top-left green jade orbs removed!) */}
-      <div className="pointer-events-none fixed top-0 left-0 right-0 z-30 px-4 sm:px-7 pt-3.5 sm:pt-5 flex items-start justify-between gap-4">
+      {/* TOP HUD LAYER (Zero backdrop-filter over WebGL; safe-area aware) */}
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-30 pt-[max(0.875rem,env(safe-area-inset-top))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.75rem,env(safe-area-inset-left))] sm:pr-[max(1.75rem,env(safe-area-inset-right))] flex items-start justify-between gap-4">
         {/* Top-Left: Quiet Cultivation & Harvest Summary */}
         <div className="flex flex-col items-start gap-0.5 min-w-[96px]">
           <div
@@ -926,6 +969,24 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 ESC
               </span>
             </button>
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? '退出全屏' : '切換全螢幕'}
+                className="px-2.5 py-1 text-xs font-semibold bg-[#1d1813]/90 text-[#f2e2be] border border-[#e8bc52]/55 hover:border-[#e8bc52] hover:bg-[#2a2219] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                aria-label={isFullscreen ? '退出全屏' : '切換全螢幕'}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+                )}
+                <span className="hidden sm:inline">
+                  {isFullscreen ? '退出全屏' : '全螢幕'}
+                </span>
+              </button>
+            )}
             {isBunker && onReturnBunkerMenu && (
               <button
                 type="button"
@@ -1020,9 +1081,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left Compact Battle Quick-Slots (pinned tightly to bottom-2 left-2 so foreground center hero is 100% clear) */}
+      {/* Bottom-Left Compact Battle Quick-Slots (safe-area aware, keeps center hero 100% clear) */}
       {isPlaying && (
-        <div className="fixed bottom-2 left-2 z-30 flex items-end gap-1 p-1 bg-[rgba(26,23,20,0.84)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
+        <div className="fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] z-30 flex items-end gap-1 p-1 bg-[rgba(26,23,20,0.84)] border border-[#a8823c]/55 pointer-events-auto cursor-auto shadow-lg">
           {/* 小還丹 */}
           <button
             type="button"
@@ -1107,63 +1168,62 @@ export const BattleView: React.FC<BattleViewProps> = ({
             )}
           </button>
 
-          {/* 秘境專屬：五雷轟頂符 & 禦風翻滾快捷格 */}
+          {/* 秘境專屬：五雷轟頂符 */}
           {isBunker && bunkerMeta && (
-            <>
-              <button
-                type="button"
-                onClick={triggerThunder}
-                onTouchStart={triggerThunder}
-                disabled={bunkerMeta.thunderTalismans <= 0}
-                className="relative w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors cursor-pointer disabled:opacity-50"
-                title="五雷轟頂符：消除全場敵彈、削血小怪45%/魔王10%並震損未毀景物1耐久（滑鼠右鍵 / F / 3）"
-              >
-                <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#f5dba0]">
-                  <span className="font-bold text-[#ffd859]">右/F</span>
-                  <span className="tabular-nums font-bold text-[#fff4d4]">
-                    ×{bunkerMeta.thunderTalismans}
-                  </span>
-                </div>
-                <div className="text-[10.5px] font-bold text-[#fff4d4] leading-none tracking-[0.04em] whitespace-nowrap">
-                  五雷符
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={triggerRoll}
-                onTouchStart={triggerRoll}
-                disabled={bunkerMeta.rollCooldown > 0}
-                className="relative hidden md:flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
-                title={`禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D，冷卻 ${BUNKER_ROLL_COOLDOWN_SEC} 秒）`}
-              >
-                <div className="flex items-center justify-between gap-0.5 text-[9px] leading-none text-[#e2d2b0]">
-                  <span className="font-bold text-[#8be8c2]">空白</span>
-                  <span className="tabular-nums font-bold text-[#f5ebd4]">
-                    {bunkerMeta.rollCooldown > 0
-                      ? `${bunkerMeta.rollCooldown.toFixed(1)}s`
-                      : '就緒'}
-                  </span>
-                </div>
-                <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
-                  禦風閃
-                </div>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={triggerThunder}
+              onTouchStart={triggerThunder}
+              disabled={bunkerMeta.thunderTalismans <= 0}
+              className="relative w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex flex-col justify-between bg-[rgba(48,20,14,0.9)] text-[#fdf0d2] border border-[#ffd25a]/75 hover:border-[#ffe68a] text-left transition-colors cursor-pointer disabled:opacity-50"
+              title="五雷轟頂符：消除全場敵彈、削血小怪45%/魔王10%並震損未毀景物1耐久（滑鼠右鍵 / F / 3）"
+            >
+              <div className="flex items-center justify-between gap-0.5 text-[9.5px] leading-none text-[#f5dba0]">
+                <span className="font-bold text-[#ffd859]">右/F</span>
+                <span className="tabular-nums font-bold text-[#fff4d4]">
+                  ×{bunkerMeta.thunderTalismans}
+                </span>
+              </div>
+              <div className="text-[10.5px] font-bold text-[#fff4d4] leading-none tracking-[0.04em] whitespace-nowrap">
+                五雷符
+              </div>
+            </button>
           )}
+
+          {/* 雙模式通用：禦風翻滾快捷格 */}
+          <button
+            type="button"
+            onClick={triggerRoll}
+            onTouchStart={triggerRoll}
+            disabled={currentRollCooldown > 0}
+            className="relative hidden md:flex w-[56px] sm:w-[58px] h-[44px] px-1.5 py-1 flex-col justify-between bg-[rgba(26,23,20,0.88)] text-[#f5ebd4] border border-[#e8bc52]/45 hover:border-[#8be8c2] text-left transition-colors cursor-pointer disabled:opacity-60"
+            title={`禦風翻滾：貼地閃避並獲得 0.35 秒無敵（空白鍵 / Shift 或雙擊 A/D，冷卻 ${BUNKER_ROLL_COOLDOWN_SEC} 秒）`}
+          >
+            <div className="flex items-center justify-between gap-0.5 text-[9px] leading-none text-[#e2d2b0]">
+              <span className="font-bold text-[#8be8c2]">空白</span>
+              <span className="tabular-nums font-bold text-[#f5ebd4]">
+                {currentRollCooldown > 0
+                  ? `${currentRollCooldown.toFixed(1)}s`
+                  : '就緒'}
+              </span>
+            </div>
+            <div className="text-[10.5px] font-bold text-[#f5ebd4] leading-none tracking-[0.04em] whitespace-nowrap">
+              禦風閃
+            </div>
+          </button>
         </div>
       )}
 
       {/* Subtle Bottom-Right Helper Text (keeps center foreground hero 100% unobstructed) & Touch Controls (Mobile) */}
       {isPlaying && (
         <>
-          <div className="pointer-events-none hidden lg:flex fixed bottom-2 right-2 z-20 px-2.5 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[10.5px] tracking-[0.06em] text-[#f5ebd4] whitespace-nowrap">
+          <div className="pointer-events-none hidden lg:flex fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] z-20 px-2.5 py-1 bg-[rgba(26,23,20,0.82)] border border-[#e8bc52]/30 text-[10.5px] tracking-[0.06em] text-[#f5ebd4] whitespace-nowrap">
             {isBunker
-              ? 'A/D 奔跑 · 空白鍵/Shift 翻滾 · 左鍵 御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
-              : 'A/D 左右移動 · 空白鍵跳躍 · 左鍵御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定）'}
+              ? 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · 右鍵/F 五雷符 · Q/E 丹藥（ESC 設定/說明）'
+              : 'A/D 奔跑 · Space/Shift 翻滾 · 左鍵 御劍 · Q/1 回血丹 · E/2 暴氣散（ESC 設定/說明）'}
           </div>
 
-          <div className="md:hidden fixed bottom-16 left-3 right-3 z-30 flex items-center justify-between gap-2 pointer-events-none">
+          <div className="md:hidden fixed bottom-[max(3.75rem,calc(env(safe-area-inset-bottom)+3.25rem))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 flex items-center justify-between gap-2 pointer-events-none">
             <button
               type="button"
               onTouchStart={(e) => {
@@ -1183,32 +1243,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
               <ChevronLeft className="w-7 h-7" />
             </button>
 
-            <div className="flex items-center gap-2 pointer-events-none">
-              {isBunker && bunkerMeta ? (
-                <button
-                  type="button"
-                  onPointerDown={triggerRoll}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  disabled={bunkerMeta.rollCooldown > 0}
-                  className="pointer-events-auto w-14 h-14 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-2xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
-                  aria-label="禦風翻滾"
-                >
-                  閃
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    if (!paused) engineRef.current?.triggerJump();
-                  }}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  className="pointer-events-auto w-14 h-14 bg-[#7f231a]/92 border-2 border-[#e8bc52] text-[#fdf2d9] font-brush text-2xl tracking-wider flex items-center justify-center active:bg-[#a63025] shadow-md"
-                  aria-label="御空跳躍"
-                >
-                  躍
-                </button>
-              )}
+            <div className="flex items-center gap-4 pointer-events-none">
+              <button
+                type="button"
+                onPointerDown={triggerRoll}
+                onTouchStart={(e) => e.stopPropagation()}
+                disabled={currentRollCooldown > 0}
+                className="pointer-events-auto relative w-14 h-14 bg-[#A83226]/92 border-2 border-[#f4dfba] text-[#fdf2d9] font-brush text-2xl flex items-center justify-center active:bg-[#c53d2e] disabled:opacity-45 shadow-md"
+                aria-label="禦風翻滾"
+              >
+                閃
+                {currentRollCooldown > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 px-1 bg-[#1e150c] border border-[#f4dfba]/75 text-[9.5px] font-sans font-bold text-[#f4dfba] leading-tight tabular-nums">
+                    {currentRollCooldown.toFixed(1)}
+                  </span>
+                )}
+              </button>
               {isBunker && bunkerMeta && (
                 <button
                   type="button"

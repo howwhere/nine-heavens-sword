@@ -1176,10 +1176,14 @@ interface SharedEnemyOrbGeos {
   shell: THREE.SphereGeometry;
   halo: THREE.SphereGeometry;
   ring: THREE.TorusGeometry;
+  armorRingOuter: THREE.TorusGeometry;
+  armorRingInner: THREE.TorusGeometry;
   trailH: THREE.PlaneGeometry;
   trailV: THREE.PlaneGeometry;
   trailTex: THREE.CanvasTexture;
   inkRingMat: THREE.MeshBasicMaterial;
+  goldArmorMat: THREE.MeshBasicMaterial;
+  crimsonArmorMat: THREE.MeshBasicMaterial;
   coreMat: THREE.MeshBasicMaterial;
 }
 
@@ -1266,6 +1270,20 @@ function getSharedEnemyOrbGeos(): SharedEnemyOrbGeos {
     fog: false,
   });
   inkRingMat.userData.shared = true;
+  const armorRingOuter = new THREE.TorusGeometry(0.275, 0.045, 6, 20);
+  armorRingOuter.userData.shared = true;
+  const armorRingInner = new THREE.TorusGeometry(0.24, 0.04, 6, 18);
+  armorRingInner.userData.shared = true;
+  const goldArmorMat = new THREE.MeshBasicMaterial({
+    color: 0xd4a020,
+    fog: false,
+  });
+  goldArmorMat.userData.shared = true;
+  const crimsonArmorMat = new THREE.MeshBasicMaterial({
+    color: 0x8e1948,
+    fog: false,
+  });
+  crimsonArmorMat.userData.shared = true;
   const coreMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     fog: false,
@@ -1277,10 +1295,14 @@ function getSharedEnemyOrbGeos(): SharedEnemyOrbGeos {
     shell,
     halo,
     ring,
+    armorRingOuter,
+    armorRingInner,
     trailH,
     trailV,
     trailTex,
     inkRingMat,
+    goldArmorMat,
+    crimsonArmorMat,
     coreMat,
   };
   return cachedEnemyOrbGeos;
@@ -1331,9 +1353,23 @@ function getCachedOrbColorMats(colorHex: number, trailTex: THREE.CanvasTexture) 
 export function createEnemyProjectile(
   colorHex: number,
   isBoss: boolean,
+  isUnblockable = false,
 ): THREE.Group {
-  const { core, shell, halo, ring, trailH, trailV, trailTex, inkRingMat, coreMat } =
-    getSharedEnemyOrbGeos();
+  const {
+    core,
+    shell,
+    halo,
+    ring,
+    armorRingOuter,
+    armorRingInner,
+    trailH,
+    trailV,
+    trailTex,
+    inkRingMat,
+    goldArmorMat,
+    crimsonArmorMat,
+    coreMat,
+  } = getSharedEnemyOrbGeos();
   const mats = getCachedOrbColorMats(colorHex, trailTex);
   const g = new THREE.Group();
 
@@ -1343,6 +1379,17 @@ export function createEnemyProjectile(
   const ringCross = new THREE.Mesh(ring, inkRingMat);
   ringCross.rotation.y = Math.PI * 0.5;
   g.add(ringCross);
+  if (isUnblockable) {
+    // 魔王霸體魔彈：外層暗金與深緋紫交叉護甲雙環，辨識為不可被劍氣劈散
+    const goldRing = new THREE.Mesh(armorRingOuter, goldArmorMat);
+    goldRing.rotation.x = Math.PI * 0.25;
+    goldRing.rotation.y = Math.PI * 0.18;
+    g.add(goldRing);
+    const crimsonRing = new THREE.Mesh(armorRingInner, crimsonArmorMat);
+    crimsonRing.rotation.x = -Math.PI * 0.28;
+    crimsonRing.rotation.z = Math.PI * 0.35;
+    g.add(crimsonRing);
+  }
   g.add(new THREE.Mesh(halo, mats.halo));
   g.add(new THREE.Mesh(trailH, mats.trail));
   g.add(new THREE.Mesh(trailV, mats.trail));
@@ -2102,6 +2149,8 @@ export interface EnemyMeshBundle {
   rightWing?: THREE.Object3D;
   hitRadius: number;
   centerHeight: number;
+  /** 未乘上 body.scale 前的模型基準高度（搭配 body.scale.y 可取得世界空間全身高度） */
+  bodyHeight: number;
 }
 
 /**
@@ -2627,6 +2676,12 @@ export function createEnemyMesh(
     hpBarBg.add(tick);
   }
 
+  const isQuadrupedModel =
+    !isBoss &&
+    ((stage.themeId === 'demon_wasteland' && variant % 2 === 0) ||
+      (stage.themeId === 'mist_bamboo' && variant % 2 === 1));
+  const rawModelHeight = isBoss ? 3.65 : isQuadrupedModel ? 1.65 : 2.75;
+
   return {
     group,
     body,
@@ -2648,5 +2703,6 @@ export function createEnemyMesh(
     rightWing,
     hitRadius: isBoss ? 2.85 : 1.25 * scale,
     centerHeight: isBoss ? 4.2 : 1.38 * scale,
+    bodyHeight: rawModelHeight,
   };
 }

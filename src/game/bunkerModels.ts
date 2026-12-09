@@ -675,6 +675,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
   const ctx = bundle.cardCtx;
   const w = bundle.cardCanvas.width;
   const h = bundle.cardCanvas.height;
+  const texScale = w / 384;
 
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(bundle.baseCanvas, 0, 0);
@@ -708,7 +709,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
       const my = cy + Math.sin(ang + 0.16) * midR;
       const ex = cx + Math.cos(ang - 0.12) * len;
       const ey = cy + Math.sin(ang - 0.12) * len;
-      ctx.lineWidth = bundle.damageTier >= 2 ? 3.8 : 2.8;
+      ctx.lineWidth = (bundle.damageTier >= 2 ? 3.8 : 2.8) * texScale;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(mx, my);
@@ -716,7 +717,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
       ctx.stroke();
 
       if (i % 2 === 0) {
-        ctx.lineWidth = 1.9;
+        ctx.lineWidth = 1.9 * texScale;
         ctx.beginPath();
         ctx.moveTo(mx, my);
         ctx.lineTo(
@@ -749,7 +750,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
       const glowGrad = ctx.createRadialGradient(
         cx,
         cy,
-        2,
+        2 * texScale,
         cx,
         cy,
         crack.radius * 1.48,
@@ -772,7 +773,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
       ctx.strokeStyle = isGold
         ? 'rgba(255, 236, 128, 0.92)'
         : 'rgba(136, 255, 200, 0.92)';
-      ctx.lineWidth = bundle.damageTier >= 2 ? 2.2 : 1.6;
+      ctx.lineWidth = (bundle.damageTier >= 2 ? 2.2 : 1.6) * texScale;
       const tRand = seededRand(crack.seed);
       for (let i = 0; i < rays; i++) {
         const ang = (i / rays) * Math.PI * 2 + (tRand() - 0.5) * 0.45;
@@ -806,7 +807,7 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
 
     ctx.globalCompositeOperation = 'source-atop';
     ctx.strokeStyle = '#140f0c';
-    ctx.lineWidth = 8.5;
+    ctx.lineWidth = 8.5 * texScale;
     ctx.beginPath();
     pts.forEach(([px, py], idx) =>
       idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py),
@@ -851,14 +852,15 @@ export function paintCoverDamage(
     u * 997 + v * 577 + bundle.holes.length * 131 + tier * 53 + 17,
   );
   const rand = seededRand(seed);
+  const texScale = bundle.cardCanvas.width / 384;
   const radius =
-    tier === 0
+    (tier === 0
       ? 18 + rand() * 7
       : tier === 1
         ? 25 + rand() * 9
         : tier === 2
           ? 34 + rand() * 11
-          : 44 + rand() * 13;
+          : 44 + rand() * 13) * texScale;
 
   bundle.holes.push({
     u,
@@ -886,7 +888,7 @@ export function paintCoverDamage(
           : 0.68 + chipRand() * 0.16
         : 0.22 + chipRand() * 0.56;
     const edgeV = 0.14 + chipRand() * 0.2;
-    const chipRadius = 22 + chipRand() * 14;
+    const chipRadius = (22 + chipRand() * 14) * texScale;
     bundle.holes.push({
       u: edgeU,
       v: edgeV,
@@ -1365,184 +1367,93 @@ function appendStructureBlocks(
   });
 }
 
-function assignRowNonOverlappingX(
-  items: Array<{ assetKey: PropAssetKey; scale: number }>,
-  minX: number,
-  maxX: number,
-  minGap: number,
-): number[] {
-  if (items.length === 0) return [];
-  const widths = items.map((it) => STRUCTURE_FOOTPRINT_WIDTH[it.assetKey] * it.scale);
-  const totalOccupied = widths.reduce((acc, w) => acc + w, 0) + Math.max(0, items.length - 1) * minGap;
-  const span = maxX - minX;
-  const rawSlack = span - totalOccupied;
-
-  // 若剛好極寬（例如兩座大客棧並排），按比例收斂間距確保絕不重疊且不溢出視野
-  const gapScale = rawSlack < 0 ? 0.55 : 1;
-  const effGap = minGap * gapScale;
-  const slack = Math.max(0, span - widths.reduce((acc, w) => acc + w, 0) - (items.length - 1) * effGap);
-
-  const weights: number[] = [];
-  let weightSum = 0;
-  for (let i = 0; i <= items.length; i++) {
-    const wt = 0.35 + Math.random();
-    weights.push(wt);
-    weightSum += wt;
-  }
-
-  const centers: number[] = [];
-  let cursor = minX + (weights[0] / weightSum) * slack;
-  for (let i = 0; i < items.length; i++) {
-    const w = widths[i];
-    centers.push(cursor + w * 0.5);
-    cursor += w + effGap + (weights[i + 1] / weightSum) * slack;
-  }
-  return centers;
+interface StreetPresetSlot {
+  assetKey: PropAssetKey;
+  layer: 'back' | 'mid' | 'front';
+  cx: number;
+  z: number;
+  scale: number;
+  flipX: boolean;
+  isBackgroundLayer: boolean;
 }
 
 /**
- * v1.5.4 動態秘境抽籤佈局：
- * 每次進入「秘境伏魔」關卡，從三層景深隨機抽取合計 **6～10 座（件）**可重複出現的建築／街面景物：
- * - 後排大型建築區（1～2 座）：客棧（5 區連鎖）、牌坊（3 區連鎖）、茶肆（2 區連鎖）
- * - 中景側翼掩護區（2～4 件）：茶肆、水墨巨岩、古松翠竹
- * - 前景邊角脆性區（2～4 件）：酒桶、青石燈籠、水墨巨岩
- * 並執行防重疊排布、重複元件水平鏡像（`flipX`）＋`±8%` 縮放變化＋深度微錯開，
- * 同時隨機挑選 **2～3 座**標記「藏寶微光」（龜裂時透出淡金／翠玉微光，≤50% 必掉戰術法寶）。
+ * 4 套經過邊界與遮擋校準的「16 處可破壞街景」預設版型（每套固定含客棧 5 區 + 牌坊 3 區 + 茶肆 2 區 + 6 件中前排景物 = 16 個破壞區塊），
+ * 覆蓋約 70%～80% 戰場寬度，並支援水平鏡像與微幅深度錯開，同時隨機標記 2～3 處「藏寶微光」。
  */
+const STREET_LAYOUT_PRESETS: StreetPresetSlot[][] = [
+  // 版型一：繁華長街（左客棧・中牌坊・右茶肆）
+  [
+    { assetKey: 'inn', layer: 'back', cx: -7.1, z: -4.25, scale: 0.95, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'paifang', layer: 'back', cx: 1.9, z: -4.45, scale: 0.94, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'teahouse', layer: 'mid', cx: 7.9, z: -2.05, scale: 0.85, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'pine_bamboo', layer: 'mid', cx: -10.8, z: -1.35, scale: 0.96, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'rock', layer: 'mid', cx: -4.0, z: -0.9, scale: 0.94, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: -7.6, z: 1.44, scale: 1.0, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: -0.7, z: 1.06, scale: 0.98, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: 4.7, z: 1.46, scale: 0.98, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: 9.5, z: 1.04, scale: 0.98, flipX: true, isBackgroundLayer: false },
+  ],
+  // 版型二：雄關古渡（左牌坊・右客棧・前茶肆）
+  [
+    { assetKey: 'paifang', layer: 'back', cx: -7.9, z: -4.4, scale: 0.96, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'inn', layer: 'back', cx: 4.2, z: -4.15, scale: 0.95, flipX: true, isBackgroundLayer: true },
+    { assetKey: 'teahouse', layer: 'mid', cx: -5.3, z: -1.9, scale: 0.85, flipX: true, isBackgroundLayer: true },
+    { assetKey: 'rock', layer: 'mid', cx: 2.5, z: -0.95, scale: 0.95, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'pine_bamboo', layer: 'mid', cx: 10.6, z: -1.25, scale: 0.98, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: -9.6, z: 1.06, scale: 0.98, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: -1.7, z: 1.48, scale: 1.0, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'rock', layer: 'front', cx: 6.2, z: 0.84, scale: 0.9, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: 10.1, z: 1.44, scale: 0.96, flipX: true, isBackgroundLayer: false },
+  ],
+  // 版型三：三殿橫列（大鎮正街・左茶中棧右坊）
+  [
+    { assetKey: 'teahouse', layer: 'back', cx: -8.7, z: -3.85, scale: 0.86, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'inn', layer: 'back', cx: -0.2, z: -4.25, scale: 0.94, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'paifang', layer: 'back', cx: 8.4, z: -4.45, scale: 0.92, flipX: true, isBackgroundLayer: true },
+    { assetKey: 'pine_bamboo', layer: 'mid', cx: -10.5, z: -1.2, scale: 0.95, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'rock', layer: 'mid', cx: -3.8, z: -0.85, scale: 0.92, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'rock', layer: 'mid', cx: 4.4, z: -0.92, scale: 0.92, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'pine_bamboo', layer: 'mid', cx: 10.5, z: -1.3, scale: 0.95, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: -7.1, z: 1.46, scale: 1.0, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: 0.5, z: 1.08, scale: 1.0, flipX: false, isBackgroundLayer: false },
+  ],
+  // 版型四：雙門夾道（中樞客棧・左坊右茶石林陣）
+  [
+    { assetKey: 'paifang', layer: 'back', cx: -8.5, z: -4.35, scale: 0.92, flipX: false, isBackgroundLayer: true },
+    { assetKey: 'inn', layer: 'back', cx: 0.0, z: -4.2, scale: 0.96, flipX: true, isBackgroundLayer: true },
+    { assetKey: 'teahouse', layer: 'back', cx: 8.4, z: -3.85, scale: 0.86, flipX: true, isBackgroundLayer: true },
+    { assetKey: 'rock', layer: 'mid', cx: -8.2, z: -0.9, scale: 0.94, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'pine_bamboo', layer: 'mid', cx: 8.7, z: -1.25, scale: 0.96, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: -10.3, z: 1.05, scale: 0.98, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: -4.3, z: 1.46, scale: 1.0, flipX: false, isBackgroundLayer: false },
+    { assetKey: 'barrel', layer: 'front', cx: 3.9, z: 1.44, scale: 0.98, flipX: true, isBackgroundLayer: false },
+    { assetKey: 'lantern', layer: 'front', cx: 10.2, z: 1.08, scale: 0.98, flipX: true, isBackgroundLayer: false },
+  ],
+];
+
 export function buildDestructibleLayout(_stage: StageConfig): DestructibleSpec[] {
-  const backPool: PropAssetKey[] = ['inn', 'paifang', 'teahouse'];
-  const midPool: PropAssetKey[] = ['teahouse', 'rock', 'pine_bamboo'];
-  const frontPool: PropAssetKey[] = ['barrel', 'lantern', 'rock'];
-  const pickFrom = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const preset =
+    STREET_LAYOUT_PRESETS[
+      Math.floor(Math.random() * STREET_LAYOUT_PRESETS.length)
+    ];
+  const mirrorHorizontal = Math.random() < 0.5;
 
-  const backCount = Math.random() < 0.62 ? 2 : 1;
-  let midCount = 2 + Math.floor(Math.random() * 3); // 2..4
-  let frontCount = 2 + Math.floor(Math.random() * 3); // 2..4
-
-  while (backCount + midCount + frontCount > 10) {
-    if (frontCount > 2 && frontCount >= midCount) frontCount -= 1;
-    else if (midCount > 2) midCount -= 1;
-    else frontCount -= 1;
-  }
-  while (backCount + midCount + frontCount < 6) {
-    if (midCount < 4) midCount += 1;
-    else frontCount += 1;
-  }
-
-  const backKeys: PropAssetKey[] = [];
-  for (let i = 0; i < backCount; i++) {
-    backKeys.push(pickFrom(backPool));
-  }
-  // 確保後排至少有一座建築主體（若抽中全茶肆仍維持豐富度；若皆為同款則鏡像區分）
-
-  const midKeys: PropAssetKey[] = [];
-  let midTeahouses = 0;
-  for (let i = 0; i < midCount; i++) {
-    let k = pickFrom(midPool);
-    if (k === 'teahouse' && midTeahouses >= 1) {
-      k = Math.random() < 0.5 ? 'rock' : 'pine_bamboo';
-    }
-    if (k === 'teahouse') midTeahouses += 1;
-    midKeys.push(k);
-  }
-
-  const frontKeys: PropAssetKey[] = [];
-  for (let i = 0; i < frontCount; i++) {
-    frontKeys.push(pickFrom(frontPool));
-  }
-
-  const usedCount = new Map<PropAssetKey, number>();
-  const lastFlip = new Map<PropAssetKey, boolean>();
-
-  const buildRowTraits = (
-    keys: PropAssetKey[],
-    baseScaleMap?: Partial<Record<PropAssetKey, number>>,
-  ) =>
-    keys.map((assetKey) => {
-      const count = usedCount.get(assetKey) ?? 0;
-      usedCount.set(assetKey, count + 1);
-
-      const baseScale = baseScaleMap?.[assetKey] ?? 1.0;
-      const flipX =
-        count === 0
-          ? Math.random() < 0.35
-          : !(lastFlip.get(assetKey) ?? false);
-      lastFlip.set(assetKey, flipX);
-
-      // 重複素材時套用 ±8% 縮放差異（0.92..1.08）與鏡像變化避免複製感
-      const scaleJitter =
-        count === 0
-          ? 0.97 + Math.random() * 0.06
-          : count % 2 === 1
-            ? 0.92 + Math.random() * 0.04
-            : 1.03 + Math.random() * 0.05;
-
-      return {
-        assetKey,
-        scale: Number((baseScale * scaleJitter).toFixed(3)),
-        flipX,
-        repeatIndex: count,
-      };
-    });
-
-  // 後排若兩座寬體同出，略微收斂基準比例使水平餘裕充沛
-  const backTraits = buildRowTraits(
-    backKeys,
-    backCount === 2 ? { inn: 0.92, paifang: 0.95, teahouse: 0.96 } : undefined,
-  );
-  const midTraits = buildRowTraits(midKeys, { teahouse: 0.8 });
-  const frontTraits = buildRowTraits(frontKeys, { rock: 0.92 });
-
-  const backXs = assignRowNonOverlappingX(backTraits, -12.2, 12.2, 0.9);
-  const midXs = assignRowNonOverlappingX(midTraits, -11.4, 11.4, 0.75);
-  const frontXs = assignRowNonOverlappingX(frontTraits, -10.4, 10.4, 0.85);
-
-  const plans: StructureInstancePlan[] = [];
-  let nextStructureId = 1;
-
-  backTraits.forEach((tr, idx) => {
-    const baseZ = tr.assetKey === 'paifang' ? -4.65 : tr.assetKey === 'teahouse' ? -3.75 : -4.05;
-    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.32 : 0.32) : (Math.random() - 0.5) * 0.28;
-    plans.push({
-      assetKey: tr.assetKey,
-      layer: 'back',
-      structureId: nextStructureId++,
-      cx: Number(backXs[idx].toFixed(2)),
-      z: Number((baseZ + zStagger).toFixed(2)),
-      scale: tr.scale,
-      flipX: tr.flipX,
-      isBackgroundLayer: true,
-    });
-  });
-
-  midTraits.forEach((tr, idx) => {
-    const baseZ = tr.assetKey === 'teahouse' ? -1.85 : tr.assetKey === 'pine_bamboo' ? -1.25 : -0.75;
-    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.38 : 0.34) : (Math.random() - 0.5) * 0.35;
-    plans.push({
-      assetKey: tr.assetKey,
-      layer: 'mid',
-      structureId: nextStructureId++,
-      cx: Number(midXs[idx].toFixed(2)),
-      z: Number((baseZ + zStagger).toFixed(2)),
-      scale: tr.scale,
-      flipX: tr.flipX,
-      isBackgroundLayer: tr.assetKey === 'teahouse',
-    });
-  });
-
-  frontTraits.forEach((tr, idx) => {
-    const baseZ = tr.assetKey === 'barrel' ? 1.48 : tr.assetKey === 'lantern' ? 1.08 : 0.78;
-    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.28 : 0.28) : (Math.random() - 0.5) * 0.25;
-    plans.push({
-      assetKey: tr.assetKey,
-      layer: 'front',
-      structureId: nextStructureId++,
-      cx: Number(frontXs[idx].toFixed(2)),
-      z: Number((baseZ + zStagger).toFixed(2)),
-      scale: tr.scale,
-      flipX: tr.flipX,
-      isBackgroundLayer: false,
-    });
+  const plans: StructureInstancePlan[] = preset.map((slot, idx) => {
+    const scaleJitter = 0.97 + Math.random() * 0.05;
+    const zJitter = (Math.random() - 0.5) * 0.18;
+    const cxJitter = (Math.random() - 0.5) * 0.24;
+    const rawCx = mirrorHorizontal ? -slot.cx : slot.cx;
+    return {
+      assetKey: slot.assetKey,
+      layer: slot.layer,
+      structureId: idx + 1,
+      cx: Number((rawCx + cxJitter).toFixed(2)),
+      z: Number((slot.z + zJitter).toFixed(2)),
+      scale: Number((slot.scale * scaleJitter).toFixed(3)),
+      flipX: mirrorHorizontal ? !slot.flipX : slot.flipX,
+      isBackgroundLayer: slot.isBackgroundLayer,
+    };
   });
 
   const specs: DestructibleSpec[] = [];
@@ -1551,7 +1462,7 @@ export function buildDestructibleLayout(_stage: StageConfig): DestructibleSpec[]
     appendStructureBlocks(specs, p, nextIdRef);
   }
 
-  // 隨機選取 2～3 座邏輯建築／景物標記「藏寶微光」（優先選主樓門牆或中大型景物）
+  // 隨機選取 2～3 座邏輯建築／景物標記「藏寶微光」（龜裂時透出微光，≤50% 必噴戰術法寶）
   const candidateStructureIds = plans
     .slice()
     .sort((a, b) => {
@@ -1864,14 +1775,20 @@ export function createDestructibleMesh(
   const body = new THREE.Group();
   group.add(body);
 
-  // 獨立 384x384 離屏 Canvas（每個區塊各自持有，互不污染）
+  // 獨立離屏 Canvas（小型物件使用 256×256 節省記憶體與像素填充，建物與巨岩維持 384×384）
+  const texSize =
+    spec.assetKey === 'barrel' ||
+    spec.assetKey === 'lantern' ||
+    spec.assetKey === 'pine_bamboo'
+      ? 256
+      : 384;
   const cardCanvas = document.createElement('canvas');
-  cardCanvas.width = 384;
-  cardCanvas.height = 384;
+  cardCanvas.width = texSize;
+  cardCanvas.height = texSize;
   const cardCtx = cardCanvas.getContext('2d')!;
   const baseCanvas = document.createElement('canvas');
-  baseCanvas.width = 384;
-  baseCanvas.height = 384;
+  baseCanvas.width = texSize;
+  baseCanvas.height = texSize;
 
   const tempFallback = document.createElement('canvas');
   paintProceduralFallbackProp(tempFallback, spec.assetKey);

@@ -858,16 +858,18 @@ export function getEnemyOrbColor(stageId: number, isBoss = false): number {
 }
 
 // ============================================================================
-// 跳躍物理、連擊暴擊、魔王魔核破綻、秘境全破陣與洞府洗點常數
+// 雙模式禦風翻滾、頭部要害重擊、連擊暴擊、魔王魔核破綻與洞府洗點常數
 // ============================================================================
 
 export const RESPEC_COST = 50; // 洞府洗髓重修消耗靈石
 
-export const JUMP_VEL_Y = 8.1; // 起跳初速度（units/s，最高約 1.17 單位，為原 11.5 之半高）
-export const JUMP_GRAVITY = 28.0; // 重力加速度（units/s²）
-export const JUMP_APEX_VEL_THRESHOLD = 1.2; // 滯空微停速度門檻
-export const JUMP_APEX_DURATION = 0.12; // 最高點半重力滯空上限（秒）
-export const JUMP_BUFFER_SEC = 0.1; // 落地前預輸入緩衝（秒）
+export const HERO_ROLL_SPEED = 11.2; // 雙模式統一禦風翻滾貼地橫移速率（units/s）
+export const HERO_ROLL_DURATION_SEC = 0.36; // 雙模式統一禦風翻滾動作持續時間（秒）
+export const HERO_ROLL_INVULN_SEC = 0.35; // 雙模式統一禦風翻滾無敵時間（秒）
+export const HERO_ROLL_COOLDOWN_SEC = 1.6; // 雙模式統一禦風翻滾冷卻時間（秒）
+
+export const HEADSHOT_TOP_RATIO = 0.28; // 敵人頂部 28% 高度判定為頭部要害區域
+export const HEADSHOT_DAMAGE_MULT = 1.5; // 擊中敵人頭部要害傷害倍率
 
 export const COMBO_STEP = 10; // 每 10 連擊提升一階暴擊率
 export const COMBO_CRIT_PER_STEP = 0.15; // 每階 +15% 暴擊率

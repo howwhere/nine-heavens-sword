@@ -6,6 +6,8 @@ import {
   Download,
   KeyRound,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Plus,
   RotateCcw,
@@ -49,8 +51,10 @@ import type { SaveData } from '../game/saveManager';
 interface BunkerStageMenuProps {
   saveData: SaveData;
   selectedBunkerStage: number;
+  isFullscreen: boolean;
   onOpenSettings: () => void;
   onOpenControlsGuide: () => void;
+  onToggleFullscreen: () => void;
   onSelectBunkerStage: (stageId: number) => void;
   onEnterBunkerStage: (stageId: number) => void;
   onOpenHub: () => void;
@@ -66,8 +70,10 @@ interface BunkerStageMenuProps {
 export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
   saveData,
   selectedBunkerStage,
+  isFullscreen,
   onOpenSettings,
   onOpenControlsGuide,
+  onToggleFullscreen,
   onSelectBunkerStage,
   onEnterBunkerStage,
   onOpenHub,
@@ -211,6 +217,22 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
           </button>
           <button
             type="button"
+            onClick={onToggleFullscreen}
+            className="px-2.5 py-1.5 text-xs text-[#e8d6b0] bg-[#211a14] border border-[#e8bc52]/40 hover:border-[#e8bc52] transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            aria-label={isFullscreen ? '退出全屏' : '切換全螢幕'}
+            title={isFullscreen ? '退出全屏' : '切換全螢幕'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-[#e8bc52]" />
+            )}
+            <span className="hidden sm:inline">
+              {isFullscreen ? '退出全屏' : '全螢幕'}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={onReturnTowerMap}
             className="px-3.5 py-1.5 text-xs font-bold tracking-[0.14em] text-[#fbf0d8] bg-[#2c2117] border border-[#e8bc52]/70 hover:bg-[#3b2c1e] hover:border-[#ffd966] transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -243,9 +265,8 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 動態裸裝相對規則・雙模式修為裝備 100% 互通
               </div>
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
-                九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野可破壞古街建築</strong>（每關自雙層客棧、牌坊、茶肆、酒桶、松竹、巨岩與石燈籠中隨機抽籤生成{' '}
-                <strong className="text-[#1E1B18]">6～10 座（件）</strong>不重疊建築景物，並為 2～3 座注入「藏寶微光」金翠裂紋），毀掉一樓或石柱將觸發連鎖傾塌！
-                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、半血戰術掉寶（甘露果／三才散射訣）＋全毀噴石符、空白鍵／Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；過關剩餘建物連鎖震垮噴發靈石，破壞率達 80% 贈「拆城破陣賞」，100% 手動拆毀再加贈「夷為平地賞」。
+                九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野 16 處 2.5D 立體街景</strong>（自 4 套校準古街版型隨機抽選並支援左右鏡像，含客棧、牌坊、茶肆與松竹巨岩，並為 2～3 處注入「藏寶微光」金翠裂紋），毀掉一樓或石柱將觸發連鎖切底崩塌！
+                支援<strong className="text-[#1E1B18]">劍氣劈散小怪彈幕、藏寶閣半血必噴法寶（甘露果／三才散射訣）＋倒塌噴靈石符、要害 1.5 倍重擊、空白鍵／Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；第 9 關魔尊具不可劈散之霸體魔彈，過關剩餘建物連鎖震垮噴發靈石，破壞率達 80% 贈「拆城破陣賞」，100% 手動拆毀再加贈「夷為平地賞」。
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">
@@ -512,7 +533,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                   <div className="space-y-1.5 text-[12px] tabular-nums">
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        隨機建築（6～10 座）
+                        2.5D 立體街景（16 處）
                       </span>
                       <span className="font-semibold text-right">
                         {bgCfg.propSummary}

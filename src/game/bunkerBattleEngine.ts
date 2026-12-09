@@ -22,6 +22,8 @@ import {
   BUNKER_WAVE_SIZE,
   CRIT_DAMAGE_MULT,
   FURY_BUFF_DURATION,
+  HEADSHOT_DAMAGE_MULT,
+  HEADSHOT_TOP_RATIO,
   QI_WIDTH_SPECS,
   clampBunkerCoverHits,
   computeComboCritChance,
@@ -197,6 +199,10 @@ interface ActiveBunkerEnemy {
   flashTimer: number;
   enterSpeed: number;
   isLateWave: boolean;
+  bossStrafeTimer?: number;
+  bossTargetX?: number;
+  bossPhase2Barrage?: boolean;
+  bossSweepDir?: -1 | 1;
 }
 
 interface TripleVolleyState {
@@ -235,6 +241,7 @@ interface ActiveEnemyProjectile {
   gravity: number;
   targetX: number;
   warningRing: THREE.Mesh | null;
+  unblockable?: boolean;
 }
 
 type PickupKind = 'triple_shot' | 'stones' | 'dew_heal' | 'thunder_scroll';
@@ -340,6 +347,57 @@ function pointToSegmentInfo(
   const t = Math.max(0, Math.min(1, _v2.dot(_v1) / lenSq));
   _v3.copy(a).addScaledVector(_v1, t);
   return { distSq: p.distanceToSquared(_v3), t };
+}
+
+/** 線段 AB 與垂直圓柱體 [baseY, topY] 碰撞檢測，回傳命中的線段參數 t 與世界高度 hitY */
+function segmentToVerticalCylinderHit(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  cx: number,
+  baseY: number,
+  topY: number,
+  cz: number,
+  rad: number,
+): { t: number; hitY: number } | null {
+  const padY = Math.min(0.45, rad * 0.28);
+  const yMin = baseY - padY;
+  const yMax = topY + padY * 0.85;
+  const dy = b.y - a.y;
+
+  let tYMin = 0;
+  let tYMax = 1;
+  if (Math.abs(dy) < 1e-6) {
+    if (a.y < yMin || a.y > yMax) return null;
+  } else {
+    let t1 = (yMin - a.y) / dy;
+    let t2 = (yMax - a.y) / dy;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tYMin = Math.max(0, t1);
+    tYMax = Math.min(1, t2);
+    if (tYMin > tYMax) return null;
+  }
+
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const lenXzSq = dx * dx + dz * dz;
+  let tXz = tYMin;
+  if (lenXzSq > 1e-7) {
+    tXz = ((cx - a.x) * dx + (cz - a.z) * dz) / lenXzSq;
+  }
+  const t = THREE.MathUtils.clamp(tXz, tYMin, tYMax);
+  const hx = a.x + dx * t;
+  const hz = a.z + dz * t;
+  const distXzSq = (hx - cx) * (hx - cx) + (hz - cz) * (hz - cz);
+  if (distXzSq > rad * rad) return null;
+
+  return {
+    t,
+    hitY: a.y + dy * t,
+  };
 }
 
 function segmentIntersectsAabb(
@@ -1033,6 +1091,10 @@ export class BunkerBattleEngine {
     this.isFiring = firing;
   }
 
+  public resize(): void {
+    this.onResize();
+  }
+
   private onResize(): void {
     if (this.disposed) return;
     this.width = Math.max(1, this.container.clientWidth);
@@ -1522,8 +1584,12 @@ export class BunkerBattleEngine {
     );
   }
 
+  private getEnemyBaseY(e: ActiveBunkerEnemy): number {
+    return e.y + e.bundle.body.position.y;
+  }
+
   private getEnemyCenterY(e: ActiveBunkerEnemy): number {
-    return e.y + e.bundle.body.position.y + e.bundle.centerHeight * e.baseScale;
+    return this.getEnemyBaseY(e) + e.bundle.centerHeight * e.baseScale;
   }
 
   private isEnemyInsideOpening(e: ActiveBunkerEnemy, c: ActiveCover): boolean {
@@ -1583,12 +1649,16 @@ export class BunkerBattleEngine {
     }
 
     let bestEnemy: ActiveBunkerEnemy | null = null;
+    let bestAimY = 0;
     let bestScore = Infinity;
 
     for (const e of this.enemies) {
       if (this.isConcealedInsideStructure(e)) continue;
-      const ey = this.getEnemyCenterY(e);
-      _v4.set(e.x, ey, e.z);
+      const baseY = this.getEnemyBaseY(e);
+      const totalH = Math.max(0.8, e.bundle.bodyHeight * e.bundle.body.scale.y);
+      const topY = baseY + totalH;
+      const centerY = baseY + totalH * 0.5;
+      _v4.set(e.x, centerY, e.z);
       _v2.subVectors(_v4, ray.origin);
       const along = _v2.dot(ray.direction);
       if (along <= 1.0) continue;
@@ -1604,26 +1674,43 @@ export class BunkerBattleEngine {
         }
       }
 
-      ray.closestPointToPoint(_v4, _closest);
-      const perpDist = _closest.distanceTo(_v4);
+      const tPlane =
+        Math.abs(ray.direction.z) > 1e-4
+          ? (e.z - ray.origin.z) / ray.direction.z
+          : along;
+      const probeDist = tPlane > 1 ? tPlane : along;
+      _closest.copy(ray.origin).addScaledVector(ray.direction, probeDist);
+      const dx = _closest.x - e.x;
+      const clampedY = THREE.MathUtils.clamp(
+        _closest.y,
+        baseY + 0.25,
+        topY - 0.08,
+      );
+      const dyOut =
+        _closest.y < baseY
+          ? baseY - _closest.y
+          : _closest.y > topY
+            ? _closest.y - topY
+            : 0;
+      const perpDist = Math.hypot(dx, dyOut);
       const magnetRadius = e.isBoss
-        ? 2.4
+        ? 2.45
         : e.state === 'hiding'
-          ? 0.48
-          : Math.max(e.bundle.hitRadius * e.baseScale * 0.92, 0.98);
+          ? 0.52
+          : Math.max(e.bundle.hitRadius * e.baseScale * 0.85, 0.98);
 
       if (perpDist <= magnetRadius) {
         const score = perpDist + along * 0.01;
         if (score < bestScore) {
           bestScore = score;
           bestEnemy = e;
+          bestAimY = clampedY;
         }
       }
     }
 
     if (bestEnemy) {
-      const ey = this.getEnemyCenterY(bestEnemy);
-      this.aimPoint.set(bestEnemy.x, ey, bestEnemy.z);
+      this.aimPoint.set(bestEnemy.x, bestAimY, bestEnemy.z);
       this.lockedEnemyId = bestEnemy.id;
 
       _v1.copy(this.aimPoint).project(this.camera);
@@ -2129,6 +2216,10 @@ export class BunkerBattleEngine {
       flashTimer: 0,
       enterSpeed: 6,
       isLateWave: false,
+      bossStrafeTimer: 0.9,
+      bossTargetX: Math.random() < 0.5 ? -5.2 : 5.2,
+      bossPhase2Barrage: false,
+      bossSweepDir: 1,
     });
 
     _v1.set(spawnX, 3.8, spawnZ);
@@ -2343,15 +2434,10 @@ export class BunkerBattleEngine {
     hitPos: THREE.Vector3,
   ): void {
     if (cover.halfDropTriggered || this.ended) return;
-    const eligible =
-      cover.spec.isTreasure ||
-      cover.spec.tier === 'large' ||
-      cover.spec.tier === 'medium';
-    if (!eligible) return;
+    // 僅限開局帶有「藏寶微光（isTreasure）」標記的 2～3 處建物於半血時噴出戰術法寶
+    if (!cover.spec.isTreasure) return;
 
     cover.halfDropTriggered = true;
-    const triggerChance = cover.spec.isTreasure ? 1.0 : 0.38;
-    if (Math.random() > triggerChance) return;
 
     const hpRatio = this.hp / Math.max(1, this.maxHp);
     const kind: PickupKind =
@@ -2369,11 +2455,7 @@ export class BunkerBattleEngine {
       cover.spec.treasureTone === 'jade' ? 'emerald' : 'brightGold',
       6.2,
     );
-    this.emitFloatingTextAtWorld(
-      hitPos,
-      cover.spec.isTreasure ? '藏寶現世！' : '夾縫現寶！',
-      'fury',
-    );
+    this.emitFloatingTextAtWorld(hitPos, '藏寶現世！', 'fury');
   }
 
   private damageCover(
@@ -2882,7 +2964,7 @@ export class BunkerBattleEngine {
   }
 
   private getMaxConcurrentEnemyOrbs(): number {
-    if (this.bossSpawned) return 9;
+    if (this.bossSpawned) return 12;
     if (this.stage.id <= 3) return 5;
     if (this.stage.id <= 6) return 6;
     return 8;
@@ -2898,10 +2980,24 @@ export class BunkerBattleEngine {
       let hideHpBar = false;
 
       if (e.state === 'boss') {
+        const isPhase2 = e.hp <= e.maxHp * 0.5;
         e.y = THREE.MathUtils.damp(e.y, 0, 2.8, dt);
-        e.x = Math.sin(e.age * 0.56) * 6.2;
-        e.z = e.homeZ + Math.cos(e.age * 0.38) * 1.4;
-        animBob = Math.abs(Math.sin(e.age * 3.6)) * 0.26;
+        e.bossStrafeTimer = (e.bossStrafeTimer ?? 0) - dt;
+        if ((e.bossStrafeTimer ?? 0) <= 0) {
+          e.bossStrafeTimer = (isPhase2 ? 0.72 : 1.05) + Math.random() * 0.45;
+          const span = (isPhase2 ? 4.8 : 3.8) + Math.random() * 3.8;
+          const dir =
+            e.x > 3.2 ? -1 : e.x < -3.2 ? 1 : Math.random() < 0.5 ? -1 : 1;
+          e.bossTargetX = THREE.MathUtils.clamp(e.x + dir * span, -8.6, 8.6);
+        }
+        e.x = THREE.MathUtils.damp(
+          e.x,
+          e.bossTargetX ?? 0,
+          isPhase2 ? 4.4 : 3.2,
+          dt,
+        );
+        e.z = e.homeZ + Math.cos(e.age * (isPhase2 ? 0.65 : 0.42)) * 1.45;
+        animBob = Math.abs(Math.sin(e.age * 3.8)) * 0.26;
 
         if (e.y < 0.8) {
           if (e.windupTimer > 0) {
@@ -2909,7 +3005,8 @@ export class BunkerBattleEngine {
             if (e.windupTimer <= 0) {
               e.windupTimer = 0;
               this.fireEnemyProjectile(e);
-              e.exposedAttackTimer = 2.0 + Math.random() * 0.55;
+              e.exposedAttackTimer =
+                (isPhase2 ? 1.55 : 1.95) + Math.random() * 0.48;
             }
           } else {
             e.exposedAttackTimer -= dt;
@@ -3355,20 +3452,65 @@ export class BunkerBattleEngine {
         : enemy.archetype === 'sniper'
           ? Math.min(19.5, 13.0 + this.stage.id * 0.65)
           : Math.min(17.5, 11.2 + this.stage.id * 0.6)) * 0.75;
-    const targetOffsets = enemy.isBoss ? [-3.4, 0, 3.4] : [0];
 
-    for (const offsetX of targetOffsets) {
-      const tx = THREE.MathUtils.clamp(
-        this.playerX + offsetX,
-        -BUNKER_PLAYER_HALF_X - 1.0,
-        BUNKER_PLAYER_HALF_X + 1.0,
-      );
-      const target = new THREE.Vector3(tx, 1.35 * HERO_SCALE, PLAYER_Z);
-      const dir = target.sub(origin).normalize();
+    const target = new THREE.Vector3(this.playerX, 1.35 * HERO_SCALE, PLAYER_Z);
+    const baseDir = target.sub(origin).normalize();
 
-      const mesh = createEnemyProjectile(orbColor, enemy.isBoss);
+    if (enemy.isBoss) {
+      const isPhase2 = enemy.hp <= enemy.maxHp * 0.5;
+      let anglesDeg: number[];
+      let isSweepingBarrage = false;
+      if (isPhase2 && enemy.bossPhase2Barrage) {
+        anglesDeg = [-30, -15, 0, 15, 30];
+        isSweepingBarrage = true;
+      } else {
+        anglesDeg = [-18, 0, 18];
+      }
+      if (isPhase2) {
+        enemy.bossPhase2Barrage = !enemy.bossPhase2Barrage;
+        enemy.bossSweepDir = enemy.bossSweepDir === -1 ? 1 : -1;
+      }
+
+      const sweepOrder =
+        enemy.bossSweepDir === -1 ? [...anglesDeg].reverse() : anglesDeg;
+
+      sweepOrder.forEach((deg, idx) => {
+        const dir = baseDir
+          .clone()
+          .applyAxisAngle(
+            THREE.Object3D.DEFAULT_UP,
+            THREE.MathUtils.degToRad(deg),
+          )
+          .normalize();
+        const orbSpeed = isSweepingBarrage
+          ? speed * (0.86 + idx * 0.055)
+          : speed;
+        const mesh = createEnemyProjectile(orbColor, true, true);
+        mesh.position.copy(origin);
+        _v3.copy(origin).add(dir);
+        mesh.lookAt(_v3);
+        this.scene.add(mesh);
+
+        this.enemyProjectiles.push({
+          mesh,
+          pos: origin.clone(),
+          prevPos: origin.clone(),
+          vel: dir.multiplyScalar(orbSpeed),
+          radius: 0.28,
+          attack: enemy.attack,
+          age: 0,
+          isBoss: true,
+          isBomb: false,
+          gravity: 0,
+          targetX: this.playerX,
+          warningRing: null,
+          unblockable: true,
+        });
+      });
+    } else {
+      const mesh = createEnemyProjectile(orbColor, false, false);
       mesh.position.copy(origin);
-      _v3.copy(origin).add(dir);
+      _v3.copy(origin).add(baseDir);
       mesh.lookAt(_v3);
       this.scene.add(mesh);
 
@@ -3376,15 +3518,16 @@ export class BunkerBattleEngine {
         mesh,
         pos: origin.clone(),
         prevPos: origin.clone(),
-        vel: dir.multiplyScalar(speed),
-        radius: enemy.isBoss ? 0.28 : 0.18,
+        vel: baseDir.multiplyScalar(speed),
+        radius: 0.18,
         attack: enemy.attack,
         age: 0,
-        isBoss: enemy.isBoss,
+        isBoss: false,
         isBomb: false,
         gravity: 0,
-        targetX: tx,
+        targetX: this.playerX,
         warningRing: null,
+        unblockable: false,
       });
     }
 
@@ -3541,10 +3684,10 @@ export class BunkerBattleEngine {
       _v3.copy(p.pos).add(p.vel);
       p.mesh.lookAt(_v3);
 
-      // 劍氣凌空劈散敵方妖氣彈（重疊時直接迸發金色火花並抵消）
+      // 劍氣凌空劈散敵方妖氣彈（魔王霸體魔彈不可被普通劍氣劈散，直接穿透）
       for (let j = this.enemyProjectiles.length - 1; j >= 0; j--) {
         const ep = this.enemyProjectiles[j];
-        if (ep.isBomb) continue;
+        if (ep.isBomb || ep.unblockable) continue;
         const parryRad = ep.radius + 0.56 + p.extraHitRadius * 0.65;
         if (
           pointToSegmentInfo(ep.pos, p.prevPos, p.pos).distSq <=
@@ -3563,7 +3706,14 @@ export class BunkerBattleEngine {
 
       type HitCandidate =
         | { kind: 'cover'; t: number; cover: ActiveCover }
-        | { kind: 'enemy'; t: number; enemy: ActiveBunkerEnemy };
+        | {
+            kind: 'enemy';
+            t: number;
+            enemy: ActiveBunkerEnemy;
+            hitY: number;
+            baseY: number;
+            totalH: number;
+          };
       const hits: HitCandidate[] = [];
 
       for (const c of this.covers) {
@@ -3587,16 +3737,34 @@ export class BunkerBattleEngine {
 
       for (const e of this.enemies) {
         if (p.hitEnemyIds.has(e.id) || this.isConcealedInsideStructure(e)) continue;
-        const ey = this.getEnemyCenterY(e);
-        _v4.set(e.x, ey, e.z);
-        const rad = e.bundle.hitRadius * e.baseScale * 0.82 + p.extraHitRadius;
-        const info = pointToSegmentInfo(_v4, p.prevPos, p.pos);
-        if (info.distSq <= rad * rad) {
+        const baseY = this.getEnemyBaseY(e);
+        const totalH = Math.max(0.8, e.bundle.bodyHeight * e.bundle.body.scale.y);
+        const topY = baseY + totalH;
+        const rad =
+          (e.isBoss ? 1.38 : Math.max(0.84, e.bundle.hitRadius * 0.72)) +
+          p.extraHitRadius;
+        const cylHit = segmentToVerticalCylinderHit(
+          p.prevPos,
+          p.pos,
+          e.x,
+          baseY,
+          topY,
+          e.z,
+          rad,
+        );
+        if (cylHit) {
           const priorityT =
             e.state === 'peek_out' || e.state === 'peek_return'
-              ? Math.max(0, info.t - 0.14)
-              : info.t;
-          hits.push({ kind: 'enemy', t: priorityT, enemy: e });
+              ? Math.max(0, cylHit.t - 0.14)
+              : cylHit.t;
+          hits.push({
+            kind: 'enemy',
+            t: priorityT,
+            enemy: e,
+            hitY: THREE.MathUtils.clamp(cylHit.hitY, baseY, topY),
+            baseY,
+            totalH,
+          });
         }
       }
 
@@ -3636,11 +3804,10 @@ export class BunkerBattleEngine {
                   p.hitEnemyIds.add(extra.enemy.id);
                   const canAwardCombo = !p.volley.comboEnemyIds.has(extra.enemy.id);
                   if (canAwardCombo) p.volley.comboEnemyIds.add(extra.enemy.id);
-                  _v4.set(
-                    extra.enemy.x,
-                    this.getEnemyCenterY(extra.enemy),
-                    extra.enemy.z,
-                  );
+                  const extraHead =
+                    (extra.hitY - extra.baseY) / extra.totalH >=
+                    1 - HEADSHOT_TOP_RATIO;
+                  _v4.set(extra.enemy.x, extra.hitY, extra.enemy.z);
                   this.damageEnemy(
                     idx,
                     _v4.clone(),
@@ -3648,6 +3815,8 @@ export class BunkerBattleEngine {
                     p.isFury,
                     false,
                     canAwardCombo,
+                    false,
+                    extraHead,
                   );
                 }
               }
@@ -3679,11 +3848,7 @@ export class BunkerBattleEngine {
           if (canAwardCombo) p.volley.comboEnemyIds.add(h.enemy.id);
 
           let isWeakpoint = false;
-          const hitPos = new THREE.Vector3(
-            h.enemy.x,
-            this.getEnemyCenterY(h.enemy),
-            h.enemy.z,
-          );
+          const hitPos = new THREE.Vector3(h.enemy.x, h.hitY, h.enemy.z);
           if (h.enemy.isBoss && h.enemy.windupTimer > 0 && h.enemy.bundle.bossCore) {
             h.enemy.bundle.bossCore.getWorldPosition(_v2);
             const coreRad = 1.55 + p.extraHitRadius * 0.55;
@@ -3695,6 +3860,9 @@ export class BunkerBattleEngine {
               hitPos.copy(_v2);
             }
           }
+          const isHeadshot =
+            !isWeakpoint &&
+            (h.hitY - h.baseY) / h.totalH >= 1 - HEADSHOT_TOP_RATIO;
 
           this.damageEnemy(
             idx,
@@ -3703,6 +3871,8 @@ export class BunkerBattleEngine {
             p.isFury,
             isWeakpoint,
             canAwardCombo,
+            false,
+            isHeadshot,
           );
           if (!p.canSweepMultiple || p.hitEnemyIds.size >= p.maxSweepHits) {
             shouldRemove = true;
@@ -3741,6 +3911,7 @@ export class BunkerBattleEngine {
       kind === 'dmg' ||
       kind === 'crit' ||
       kind === 'comboCrit' ||
+      kind === 'headshot' ||
       kind === 'weakpoint';
     const jitterX = isDmgKind ? (Math.random() - 0.5) * 28 : 0;
     const jitterY = isDmgKind ? (Math.random() - 0.5) * 14 : 0;
@@ -3757,6 +3928,7 @@ export class BunkerBattleEngine {
     isWeakpoint = false,
     awardCombo = true,
     exactFixed = false,
+    isHeadshot = false,
   ): void {
     const e = this.enemies[enemyIndex];
     if (!e) return;
@@ -3777,6 +3949,8 @@ export class BunkerBattleEngine {
       }
       if (isWeakpoint) {
         finalDamage = Math.round(finalDamage * BOSS_CORE_DAMAGE_MULT);
+      } else if (isHeadshot) {
+        finalDamage = Math.round(finalDamage * HEADSHOT_DAMAGE_MULT);
       }
       if (isComboCrit) {
         finalDamage = Math.round(finalDamage * CRIT_DAMAGE_MULT);
@@ -3797,6 +3971,13 @@ export class BunkerBattleEngine {
         'weakpoint',
       );
       soundEngine.playCoreBreak();
+    } else if (isHeadshot) {
+      this.emitFloatingTextAtWorld(
+        _v2,
+        isComboCrit ? `要害暴擊 -${finalDamage}` : `要害 -${finalDamage}`,
+        'headshot',
+      );
+      soundEngine.playCritHit();
     } else if (isComboCrit) {
       this.emitFloatingTextAtWorld(_v2, `暴擊 -${finalDamage}`, 'comboCrit');
       soundEngine.playCritHit();
@@ -3816,9 +3997,11 @@ export class BunkerBattleEngine {
     } else {
       this.spawnBurst(
         hitPos,
-        isWeakpoint ? 14 : 6,
-        isWeakpoint || isComboCrit || exactFixed ? 'brightGold' : 'qi',
-        isWeakpoint ? 8.2 : 5.8,
+        isWeakpoint || isHeadshot ? 14 : 6,
+        isWeakpoint || isHeadshot || isComboCrit || exactFixed
+          ? 'brightGold'
+          : 'qi',
+        isWeakpoint ? 8.2 : isHeadshot ? 7.4 : 5.8,
       );
       this.spawnBurst(hitPos, 3, 'ink', 4.6);
     }
@@ -3830,10 +4013,12 @@ export class BunkerBattleEngine {
           : 3.2
         : isWeakpoint || exactFixed
           ? 3.8
-          : isComboCrit
-            ? 2.5
-            : 1.7,
-      isWeakpoint || exactFixed
+          : isHeadshot
+            ? 3.0
+            : isComboCrit
+              ? 2.5
+              : 1.7,
+      isWeakpoint || isHeadshot || exactFixed
         ? 0xffe44d
         : killed
           ? 0xff9438
