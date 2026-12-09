@@ -26,7 +26,6 @@ import {
   getBunkerBackdropUrl,
 } from '../data/bunkerBackdrops';
 import {
-  BUNKER_COVER_COUNT,
   BUNKER_COVER_HIT_PRESETS,
   BUNKER_COVER_MAX_HITS,
   BUNKER_COVER_MIN_HITS,
@@ -244,9 +243,9 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                 動態裸裝相對規則・雙模式修為裝備 100% 互通
               </div>
               <p className="text-xs sm:text-[13px] text-[#3f3529] mt-1 leading-relaxed">
-                九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野可破壞古街建築</strong>（雙層客棧、牌坊、茶肆、酒桶、松竹、巨岩與石燈籠共{' '}
-                <strong className="text-[#1E1B18]">{BUNKER_COVER_COUNT} 處</strong>），毀掉一樓或石柱將觸發連鎖傾塌！
-                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、打物掉寶（三才散射／甘露／天雷符）、空白鍵／Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；破壞率達 80% 再贈「拆城破陣賞」。
+                九重秘境皆鋪設<strong className="text-[#1E1B18]">純淨留白水墨戰場與全視野可破壞古街建築</strong>（每關自雙層客棧、牌坊、茶肆、酒桶、松竹、巨岩與石燈籠中隨機抽籤生成{' '}
+                <strong className="text-[#1E1B18]">6～10 座（件）</strong>不重疊建築景物，並為 2～3 座注入「藏寶微光」金翠裂紋），毀掉一樓或石柱將觸發連鎖傾塌！
+                支援<strong className="text-[#1E1B18]">劍氣劈散敵彈、半血戰術掉寶（甘露果／三才散射訣）＋全毀噴石符、空白鍵／Shift 禦風翻滾</strong>與<strong className="text-[#A83226]">右鍵／F 五雷清場符</strong>；過關剩餘建物連鎖震垮噴發靈石，破壞率達 80% 贈「拆城破陣賞」，100% 手動拆毀再加贈「夷為平地賞」。
               </p>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0 text-center tabular-nums">
@@ -513,7 +512,7 @@ export const BunkerStageMenu: React.FC<BunkerStageMenuProps> = ({
                   <div className="space-y-1.5 text-[12px] tabular-nums">
                     <div className="flex items-center justify-between gap-2">
                       <span className={unlocked ? 'text-[#66543a]' : 'text-[#736652]'}>
-                        可破壞景物（{BUNKER_COVER_COUNT} 處）
+                        隨機建築（6～10 座）
                       </span>
                       <span className="font-semibold text-right">
                         {bgCfg.propSummary}

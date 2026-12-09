@@ -549,6 +549,13 @@ export const BUNKER_ROLL_COOLDOWN_SEC = 1.6; // 禦風翻滾冷卻（秒）
 export const BUNKER_DOUBLE_TAP_MS = 180; // 雙擊方向鍵觸發翻滾視窗（毫秒）
 export const BUNKER_DEMOLITION_RATIO = 0.8; // 拆城破陣賞需求破壞率（80%）
 export const BUNKER_DEMOLITION_STONE_BONUS_BASE = 24; // 拆城破陣賞基礎額外靈石
+export const BUNKER_FULL_CLEAR_STONE_BONUS_BASE = 20; // 夷為平地賞（100% 手動全毀）額外靈石基數
+/** 過關自動連鎖震垮未毀建築時，依大中小體積噴出的減半靈石獎勵 */
+export const BUNKER_AUTO_CLEAR_STONES_BY_TIER: Record<BunkerCoverTier, number> = {
+  small: 1,
+  medium: 3,
+  large: 5,
+};
 
 export function clampBunkerCoverHits(value: number): number {
   if (!Number.isFinite(value)) return BUNKER_COVER_DEFAULT_HITS;
@@ -615,6 +622,11 @@ export function getBunkerBossAttack(hpStatPoints: number): number {
 export function getBunkerDemolitionBonus(stageId: number): number {
   const lv = Math.max(1, Math.min(9, Math.floor(stageId)));
   return Math.round(BUNKER_DEMOLITION_STONE_BONUS_BASE * (1 + (lv - 1) * 0.25));
+}
+
+export function getBunkerFullClearBonus(stageId: number): number {
+  const lv = Math.max(1, Math.min(9, Math.floor(stageId)));
+  return Math.round(BUNKER_FULL_CLEAR_STONE_BONUS_BASE * (1 + (lv - 1) * 0.25));
 }
 
 // ============================================================================

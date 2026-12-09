@@ -57,6 +57,7 @@ export interface LastClearReward {
   levelsGained: number;
   demolitionRate?: number;
   demolitionBonus?: number;
+  fullClearBonus?: number;
 }
 
 interface CharacterHubProps {
@@ -619,6 +620,11 @@ export const CharacterHub: React.FC<CharacterHubProps> = ({
           {(lastClearReward.demolitionBonus ?? 0) > 0 && (
             <span className="px-2 py-0.5 bg-[#A83226] border border-[#f5dfa9]/60 text-[#fff0c4] text-xs font-bold">
               拆城破陣賞 +{lastClearReward.demolitionBonus}（破壞 {Math.round((lastClearReward.demolitionRate ?? 0) * 100)}%）
+            </span>
+          )}
+          {(lastClearReward.fullClearBonus ?? 0) > 0 && (
+            <span className="px-2 py-0.5 bg-[#6e4711] border border-[#ffe27a] text-[#fff5c4] text-xs font-bold">
+              夷為平地賞 +{lastClearReward.fullClearBonus}
             </span>
           )}
           <span>

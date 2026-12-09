@@ -86,6 +86,7 @@ export interface StageClearResult {
   expEarned: number;
   demolitionRate?: number;
   demolitionBonus?: number;
+  fullClearBonus?: number;
 }
 
 export interface BattleHudSnapshot {
@@ -1462,9 +1463,8 @@ export class BattleEngine {
     const origin = new THREE.Vector3(enemy.x, sy, enemy.z + (enemy.isBoss ? 1.2 : 0.5));
     const orbColor = getEnemyOrbColor(this.stage.id, enemy.isBoss);
 
-    const speed = enemy.isBoss
-      ? 16.5
-      : Math.min(20, 12.8 + this.stage.id * 0.72);
+    const speed =
+      (enemy.isBoss ? 16.5 : Math.min(20, 12.8 + this.stage.id * 0.72)) * 0.75;
     const targetOffsets = enemy.isBoss ? [-3.0, 0, 3.0] : [0];
 
     for (const offsetX of targetOffsets) {
@@ -1541,7 +1541,7 @@ export class BattleEngine {
         continue;
       }
 
-      if (ep.age > 5.0 || ep.pos.z > PLAYER_Z + 8) {
+      if (ep.age > 6.5 || ep.pos.z > PLAYER_Z + 8) {
         this.disposeEnemyProjectileAt(i);
       }
     }

@@ -4,6 +4,7 @@ import type { StageConfig } from '../data/stages';
 import {
   BOSS_CORE_DAMAGE_MULT,
   BOSS_CORE_WINDUP_SEC,
+  BUNKER_AUTO_CLEAR_STONES_BY_TIER,
   BUNKER_BREAK_VULN_MULT,
   BUNKER_BREAK_VULN_SEC,
   BUNKER_COVER_DEFAULT_HITS,
@@ -31,6 +32,7 @@ import {
   getBunkerDemolitionBonus,
   getBunkerEnemyAttack,
   getBunkerEnemyHp,
+  getBunkerFullClearBonus,
   getEnemyOrbColor,
   getPotionDef,
   getScaledCoverDurability,
@@ -121,6 +123,9 @@ interface ActiveCover {
   hp: number;
   maxHp: number;
   damageTier: 0 | 1 | 2 | 3;
+  halfDropTriggered: boolean;
+  stageClearCollapseMode?: boolean;
+  autoClearStones?: number;
   destroyed: boolean;
   collapsing: boolean;
   collapseTimer: number;
@@ -557,6 +562,7 @@ export class BunkerBattleEngine {
   private expEarned = 0;
   private stoneSoundCount = 0;
   private stoneSoundCooldown = 0;
+  private nextAutoCollapseSfxAt = 0;
 
   private readonly normalTotal: number;
   private wavesSpawned = 0;
@@ -843,6 +849,7 @@ export class BunkerBattleEngine {
         hp: scaledMax,
         maxHp: scaledMax,
         damageTier: 0,
+        halfDropTriggered: false,
         destroyed: false,
         collapsing: false,
         collapseTimer: 0,
@@ -1803,6 +1810,7 @@ export class BunkerBattleEngine {
   private assignCoverSpot(
     enemyId: number,
     preferredCoverId?: number,
+    preferSniperSpot = false,
   ): { coverId: number; slotIndex: number; spot: AmbushSpotSpec } | null {
     if (preferredCoverId !== undefined) {
       const pref = this.coverById.get(preferredCoverId);
@@ -1819,24 +1827,53 @@ export class BunkerBattleEngine {
       }
     }
 
-    const candidates: Array<{ cover: ActiveCover; occupied: number; freeIdx: number }> =
-      [];
+    const candidates: Array<{
+      cover: ActiveCover;
+      occupied: number;
+      freeIdx: number;
+      hasSniperSpot: boolean;
+    }> = [];
     for (const c of this.covers) {
       if (c.destroyed) continue;
       let occupied = 0;
       let freeIdx = -1;
+      let freeSniperIdx = -1;
       for (let s = 0; s < c.slots.length; s++) {
-        if (c.slots[s] !== null) occupied += 1;
-        else if (freeIdx === -1) freeIdx = s;
+        if (c.slots[s] !== null) {
+          occupied += 1;
+        } else {
+          if (freeIdx === -1) freeIdx = s;
+          const b = c.spec.spots[s].behavior;
+          if (
+            freeSniperIdx === -1 &&
+            (b === 'window_1f' ||
+              b === 'window_2f' ||
+              b === 'roof_ridge' ||
+              b === 'balcony_sign')
+          ) {
+            freeSniperIdx = s;
+          }
+        }
       }
       if (freeIdx !== -1) {
-        candidates.push({ cover: c, occupied, freeIdx });
+        const chosenIdx =
+          preferSniperSpot && freeSniperIdx !== -1 ? freeSniperIdx : freeIdx;
+        candidates.push({
+          cover: c,
+          occupied,
+          freeIdx: chosenIdx,
+          hasSniperSpot: freeSniperIdx !== -1,
+        });
       }
     }
     if (candidates.length === 0) return null;
 
-    const minOcc = Math.min(...candidates.map((c) => c.occupied));
-    const tied = candidates.filter((c) => c.occupied === minOcc);
+    const sniperPool = preferSniperSpot
+      ? candidates.filter((c) => c.hasSniperSpot)
+      : [];
+    const pool = sniperPool.length > 0 ? sniperPool : candidates;
+    const minOcc = Math.min(...pool.map((c) => c.occupied));
+    const tied = pool.filter((c) => c.occupied === minOcc);
     const pick = tied[Math.floor(Math.random() * tied.length)];
     pick.cover.slots[pick.freeIdx] = enemyId;
     return {
@@ -1877,7 +1914,8 @@ export class BunkerBattleEngine {
     const id = this.nextEnemyId++;
     this.spawnedCount += 1;
 
-    const assignment = this.assignCoverSpot(id, preferredCoverId);
+    const preferSniper = !isOpeningWave && variantIndex % 3 === 2;
+    const assignment = this.assignCoverSpot(id, preferredCoverId, preferSniper);
     const spotBehavior = assignment?.spot.behavior;
 
     // Assign Cabal 3 enemy archetypes
@@ -2108,7 +2146,8 @@ export class BunkerBattleEngine {
           c.pendingCollapseDelay = -1;
           c.hp = 0;
           _v1.set(c.spec.x, c.spec.y + c.spec.height * 0.45, c.spec.z + 0.6);
-          this.triggerCoverCollapse(c, _v1.clone(), true);
+          const isAuto = Boolean(c.stageClearCollapseMode);
+          this.triggerCoverCollapse(c, _v1.clone(), !isAuto, isAuto);
           continue;
         }
       }
@@ -2238,6 +2277,21 @@ export class BunkerBattleEngine {
         }
       }
 
+      // 藏寶微光：受損出現龜裂後自裂紋閃出淡金／翠玉微光星塵
+      if (c.spec.isTreasure && c.damageTier >= 1 && Math.random() < dt * 2.5) {
+        _v1.set(
+          c.spec.x + (Math.random() - 0.5) * c.spec.width * 0.52,
+          c.spec.y + c.spec.height * (0.28 + Math.random() * 0.46),
+          c.spec.z + 0.2,
+        );
+        this.spawnBurst(
+          _v1,
+          1,
+          c.spec.treasureTone === 'jade' ? 'emerald' : 'brightGold',
+          2.2,
+        );
+      }
+
       // Hit tint pulse on cardMat (avoid missing emissive property on MeshBasicMaterial)
       if (c.flashTimer > 0) {
         c.flashTimer = Math.max(0, c.flashTimer - dt);
@@ -2247,6 +2301,44 @@ export class BunkerBattleEngine {
         c.bundle.cardMat.color.setRGB(1, 1, 1);
       }
     }
+  }
+
+  private maybeSpawnHalfHpTacticalDrop(
+    cover: ActiveCover,
+    hitPos: THREE.Vector3,
+  ): void {
+    if (cover.halfDropTriggered || this.ended) return;
+    const eligible =
+      cover.spec.isTreasure ||
+      cover.spec.tier === 'large' ||
+      cover.spec.tier === 'medium';
+    if (!eligible) return;
+
+    cover.halfDropTriggered = true;
+    const triggerChance = cover.spec.isTreasure ? 1.0 : 0.38;
+    if (Math.random() > triggerChance) return;
+
+    const hpRatio = this.hp / Math.max(1, this.maxHp);
+    const kind: PickupKind =
+      Math.random() < (hpRatio < 0.65 ? 0.6 : 0.42) ? 'dew_heal' : 'triple_shot';
+
+    this.spawnPickup(
+      kind,
+      hitPos.x,
+      Math.max(0.95, hitPos.y),
+      cover.spec.z + 0.28,
+    );
+    this.spawnBurst(
+      hitPos,
+      8,
+      cover.spec.treasureTone === 'jade' ? 'emerald' : 'brightGold',
+      6.2,
+    );
+    this.emitFloatingTextAtWorld(
+      hitPos,
+      cover.spec.isTreasure ? '藏寶現世！' : '夾縫現寶！',
+      'fury',
+    );
   }
 
   private damageCover(
@@ -2296,8 +2388,13 @@ export class BunkerBattleEngine {
       }
     }
 
+    // 階段一（戰鬥中 ≤ 50% 耐久）：先從裂縫噴出 1 件戰術法寶（甘露果 / 三才散射訣）
+    if (cover.hp <= cover.maxHp * 0.5 && !cover.halfDropTriggered) {
+      this.maybeSpawnHalfHpTacticalDrop(cover, hitPos);
+    }
+
     if (cover.hp <= 0) {
-      this.triggerCoverCollapse(cover, hitPos, false);
+      this.triggerCoverCollapse(cover, hitPos, false, false);
     } else {
       soundEngine.playCoverHit(false);
       this.spawnBurst(hitPos, 6, debris, 5.8, debris === 'wood' || debris === 'tile');
@@ -2307,21 +2404,16 @@ export class BunkerBattleEngine {
 
   private maybeSpawnCoverDrop(cover: ActiveCover): void {
     if (this.ended) return;
-    // 秘境景物摧毀總掉寶機率調降為 18%
+    // 0% 崩塌時僅按 18% 機率掉落最終「靈石袋 (+10)」或「稀有天雷符卷 (+1)」
     if (Math.random() > 0.18) return;
 
-    // 掉落物權重：天雷符卷 8%、靈石袋 32%、甘露果 30%、三才散射訣 30%
-    let kind: PickupKind;
     const r = Math.random();
-    if (r < 0.08) {
-      kind = this.thunderTalismans < BUNKER_THUNDER_MAX ? 'thunder_scroll' : 'stones';
-    } else if (r < 0.4) {
-      kind = 'stones';
-    } else if (r < 0.7) {
-      kind = 'dew_heal';
-    } else {
-      kind = 'triple_shot';
-    }
+    const kind: PickupKind =
+      r < 0.1
+        ? this.thunderTalismans < BUNKER_THUNDER_MAX
+          ? 'thunder_scroll'
+          : 'stones'
+        : 'stones';
 
     this.spawnPickup(
       kind,
@@ -2580,6 +2672,7 @@ export class BunkerBattleEngine {
     cover: ActiveCover,
     hitPos: THREE.Vector3,
     isChainCollapse: boolean,
+    isStageClearAuto = false,
   ): void {
     if (cover.destroyed) return;
     cover.destroyed = true;
@@ -2621,7 +2714,14 @@ export class BunkerBattleEngine {
       this.spawnCoverBaseDust(cover);
     }
 
-    soundEngine.playBuildingCollapse(cover.spec.tier);
+    if (isStageClearAuto) {
+      if (this.elapsed >= this.nextAutoCollapseSfxAt) {
+        this.nextAutoCollapseSfxAt = this.elapsed + 0.16;
+        soundEngine.playBuildingCollapse(cover.spec.tier);
+      }
+    } else {
+      soundEngine.playBuildingCollapse(cover.spec.tier);
+    }
     this.triggerTieredEarthquake(cover.spec.tier);
 
     const isBig = cover.spec.category === 'building';
@@ -2636,14 +2736,32 @@ export class BunkerBattleEngine {
     this.spawnBurst(center, isBig ? 12 : 8, 'ink', 7.4);
     this.spawnShockRing(center, isBig ? 5.6 : 3.4, 0xff8a30);
 
+    if (isStageClearAuto) {
+      // 階段二（過關瞬間連鎖震垮）：噴出減半獎勵靈石並自動飛入主角體內
+      const stoneCount =
+        cover.autoClearStones ?? BUNKER_AUTO_CLEAR_STONES_BY_TIER[cover.spec.tier];
+      if (stoneCount > 0) {
+        this.spawnSpiritStones(
+          cover.spec.x,
+          cover.spec.z,
+          stoneCount,
+          false,
+          cover.spec.y + cover.spec.height * 0.35,
+          true,
+        );
+      }
+      this.emitBunkerMeta();
+      return;
+    }
+
     if (isChainCollapse) {
       this.emitFloatingTextAtWorld(center, '樓閣傾塌！', 'fury');
     }
 
-    // 打物掉寶：建築／酒桶破壞時機率掉落法寶至前景地面
+    // 階段一 0% 崩塌掉寶：僅噴出最終靈石袋或稀有天雷符卷
     this.maybeSpawnCoverDrop(cover);
 
-    // 掩體崩塌時，掩護中的伏兵跌落／現形並暈眩
+    // 掩體崩塌時，掩護中的伏兵跌落／現形並暈眩；原本躲於建築窗口／屋頂的狙擊怪立即轉為街面衝刺
     for (const e of this.enemies) {
       if (e.coverId === cover.id) {
         e.coverId = null;
@@ -2652,6 +2770,16 @@ export class BunkerBattleEngine {
         e.canHide = false;
         e.windupTimer = 0;
         e.bundle.hpBarBg.visible = true;
+        if (e.archetype === 'sniper') {
+          e.archetype = 'runner';
+          e.isWinged = false;
+          e.dashTargetX = THREE.MathUtils.clamp(
+            e.x + (e.x > 0 ? -4.5 : 4.5),
+            -11.0,
+            11.0,
+          );
+          e.dashPauseTimer = 0.45;
+        }
         e.homeX = THREE.MathUtils.clamp(
           e.x + (Math.random() - 0.5) * 2.2,
           -10.8,
@@ -2753,7 +2881,7 @@ export class BunkerBattleEngine {
           e.coverId !== null ? this.coverById.get(e.coverId) ?? null : null;
         if (e.canHide && (!cover || cover.destroyed)) {
           this.releaseEnemySlot(e);
-          const next = this.assignCoverSpot(e.id);
+          const next = this.assignCoverSpot(e.id, undefined, e.archetype === 'sniper');
           if (next) {
             e.coverId = next.coverId;
             e.slotIndex = next.slotIndex;
@@ -2764,6 +2892,10 @@ export class BunkerBattleEngine {
           } else {
             e.canHide = false;
             e.homeY = 0;
+            if (e.archetype === 'sniper') {
+              e.archetype = 'runner';
+              e.isWinged = false;
+            }
           }
         }
 
@@ -2791,6 +2923,10 @@ export class BunkerBattleEngine {
         const cover =
           e.coverId !== null ? this.coverById.get(e.coverId) ?? null : null;
         if (!cover || cover.destroyed || !e.spot) {
+          if (e.archetype === 'sniper') {
+            e.archetype = 'runner';
+            e.isWinged = false;
+          }
           e.state = e.y > 0.35 ? 'falling_stun' : 'stunned';
           e.stunTimer = 0.65;
           e.canHide = false;
@@ -2859,6 +2995,10 @@ export class BunkerBattleEngine {
         const cover =
           e.coverId !== null ? this.coverById.get(e.coverId) ?? null : null;
         if (!cover || cover.destroyed) {
+          if (e.archetype === 'sniper') {
+            e.archetype = 'runner';
+            e.isWinged = false;
+          }
           e.state = e.y > 0.35 ? 'falling_stun' : 'exposed';
           e.canHide = false;
         } else {
@@ -3112,8 +3252,8 @@ export class BunkerBattleEngine {
         -BUNKER_PLAYER_HALF_X,
         BUNKER_PLAYER_HALF_X,
       );
-      const flightTime = 1.28;
-      const g = 21.0;
+      const flightTime = 1.6;
+      const g = 13.44;
       const targetY = 0.2;
       const vx = (targetX - origin.x) / flightTime;
       const vz = (PLAYER_Z - origin.z) / flightTime;
@@ -3167,11 +3307,12 @@ export class BunkerBattleEngine {
     }
 
     const orbColor = getEnemyOrbColor(this.stage.id, enemy.isBoss);
-    const speed = enemy.isBoss
-      ? 15.8
-      : enemy.archetype === 'sniper'
-        ? Math.min(19.5, 13.0 + this.stage.id * 0.65)
-        : Math.min(17.5, 11.2 + this.stage.id * 0.6);
+    const speed =
+      (enemy.isBoss
+        ? 15.8
+        : enemy.archetype === 'sniper'
+          ? Math.min(19.5, 13.0 + this.stage.id * 0.65)
+          : Math.min(17.5, 11.2 + this.stage.id * 0.6)) * 0.75;
     const targetOffsets = enemy.isBoss ? [-3.4, 0, 3.4] : [0];
 
     for (const offsetX of targetOffsets) {
@@ -3256,7 +3397,7 @@ export class BunkerBattleEngine {
           }
           continue;
         }
-        if (ep.age > 4.0) {
+        if (ep.age > 4.6) {
           this.disposeEnemyProjectileAt(i);
         }
         continue;
@@ -3283,7 +3424,7 @@ export class BunkerBattleEngine {
         continue;
       }
 
-      if (ep.age > 5.5 || ep.pos.z > PLAYER_Z + 9) {
+      if (ep.age > 6.5 || ep.pos.z > PLAYER_Z + 9) {
         this.disposeEnemyProjectileAt(i);
       }
     }
@@ -3734,16 +3875,37 @@ export class BunkerBattleEngine {
         s.vacuumSpeed = 20;
       }
 
-      const destroyedCount = this.covers.filter((c) => c.destroyed).length;
+      // 依擊殺最後一敵時「玩家手動破壞率」判定拆城破陣賞 (≥80%) 與夷為平地賞 (100%)
+      const manualDestroyedCount = this.covers.filter((c) => c.destroyed).length;
       const demolitionRate =
-        this.covers.length > 0 ? destroyedCount / this.covers.length : 0;
+        this.covers.length > 0 ? manualDestroyedCount / this.covers.length : 0;
       const demolitionBonus =
         demolitionRate >= BUNKER_DEMOLITION_RATIO
           ? getBunkerDemolitionBonus(this.stage.id)
           : 0;
-      if (demolitionBonus > 0) {
-        this.stonesEarned += demolitionBonus;
-      }
+      const fullClearBonus =
+        this.covers.length > 0 && manualDestroyedCount === this.covers.length
+          ? getBunkerFullClearBonus(this.stage.id)
+          : 0;
+
+      // 階段二（過關瞬間）：未毀建築於 2.0s 結算期間以 0.1s 間隔自下而上依序震垮，噴出減半獎勵靈石自動吸取
+      const surviving = this.covers
+        .filter((c) => !c.destroyed)
+        .sort((a, b) => a.spec.y - b.spec.y || a.spec.x - b.spec.x);
+      const stepSec =
+        surviving.length <= 12 ? 0.1 : 1.15 / Math.max(1, surviving.length);
+      let autoCollapseStonesTotal = 0;
+      surviving.forEach((c, idx) => {
+        const autoStones = BUNKER_AUTO_CLEAR_STONES_BY_TIER[c.spec.tier];
+        c.stageClearCollapseMode = true;
+        c.autoClearStones = autoStones;
+        c.pendingCollapseDelay = 0.02 + idx * stepSec;
+        autoCollapseStonesTotal += autoStones;
+      });
+
+      this.stonesEarned +=
+        demolitionBonus + fullClearBonus + autoCollapseStonesTotal;
+      this.emitHud();
 
       this.callbacks.onStageClear({
         killed: this.killedCount,
@@ -3752,6 +3914,7 @@ export class BunkerBattleEngine {
         expEarned: this.expEarned,
         demolitionRate,
         demolitionBonus,
+        fullClearBonus,
       });
     }
   }
@@ -3762,8 +3925,15 @@ export class BunkerBattleEngine {
     count: number,
     isBoss: boolean,
     altitudeOffset = 0,
+    autoVacuum = false,
   ): void {
-    const cap = this.isSoftwareGl ? 85 : 175;
+    const cap = this.isSoftwareGl
+      ? autoVacuum
+        ? 125
+        : 85
+      : autoVacuum
+        ? 250
+        : 175;
     const baseY = altitudeOffset + (isBoss ? 2.0 : 1.1);
     const outZ = z < -3.8 ? -3.0 : z;
     for (let i = 0; i < count; i++) {
@@ -3795,9 +3965,9 @@ export class BunkerBattleEngine {
         grounded: false,
         bounces: 0,
         phase: Math.random() * Math.PI * 2,
-        vacuuming: false,
-        vacuumDelay: 0,
-        vacuumSpeed: 20,
+        vacuuming: autoVacuum,
+        vacuumDelay: autoVacuum ? 0.14 + (i % 6) * 0.04 : 0,
+        vacuumSpeed: autoVacuum ? 24 : 20,
       });
     }
   }

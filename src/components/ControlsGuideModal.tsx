@@ -131,27 +131,27 @@ export const ControlsGuideContent: React.FC = () => {
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-[#8c231c]" />
             <h3 className="text-sm font-bold tracking-[0.18em] text-[#2b2217]">
-              秘境《破陣秘訣》：打物掉寶・三級耐久・拆城賞
+              秘境《破陣秘訣》：隨機布陣・藏寶微光・兩階段掉寶
             </h3>
           </div>
           <Sparkles className="w-4 h-4 text-[#9a7930]" />
         </div>
         <ul className="space-y-2 text-[11.5px] text-[#4a3e2e] leading-relaxed">
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#231b13]">無血條漸進破損與連鎖塌樓：</strong>
-            全場 16～18 處水墨建築皆無血條遮擋，受擊將產生蜘蛛網龜裂與貫穿破洞；擊毀酒桶／燈籠（0.4×）、茶肆石柱（1.0×）或客棧主體（2.0×）將塌成煙塵雜物，1.6 秒後徹底清空。若轟毀客棧一樓三區，二樓與屋頂將自動連鎖傾塌！
+            <strong className="text-[#231b13]">每關隨機 6～10 座建築與「藏寶微光」：</strong>
+            每次踏入秘境皆依三層景深抽籤配置 6～10 座不重疊水墨建築（含鏡像變化與漸進龜裂破洞）；其中 2～3 座散發金翠「藏寶微光」，毀掉客棧一樓或牌坊雙柱將觸發階梯式連鎖切底崩塌，該處狙擊妖魔亦會立刻墜地轉為衝刺怪！
           </li>
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#231b13]">打物掉寶即時吸取：</strong>
-            擊毀建物或街面道具機率掉出法寶落於前景地面，橫移接觸即吸取：
-            <span className="text-[#0c6c78] font-bold"> 三才散射訣</span>（8 秒三向劍氣，側翼 60% 傷害）、
-            <span className="text-[#217a4d] font-bold"> 甘露果</span>（回復 25% 氣血）、
-            <span className="text-[#9e6910] font-bold"> 靈石袋</span>（+10 靈石）與
+            <strong className="text-[#231b13]">兩階段打物掉寶（半血噴法寶・崩塌噴靈石）：</strong>
+            打至 <strong className="text-[#8c231c]">50% 氣血以下</strong> 即提前掉出戰術法寶（微光藏寶閣 100% 必掉）：
+            <span className="text-[#0c6c78] font-bold"> 三才散射訣</span>（8 秒三向劍氣）或
+            <span className="text-[#217a4d] font-bold"> 甘露果</span>（回復 25% 氣血）；徹底擊垮建物則掉落
+            <span className="text-[#9e6910] font-bold"> 靈石袋</span>（+10 靈石）或
             <span className="text-[#8c231c] font-bold"> 天雷符卷</span>（+1 五雷轟頂符）。
           </li>
           <li className="bg-[#f5eedc] border border-[#cfb98e] px-3 py-2">
-            <strong className="text-[#8c231c]">拆城破陣賞（破壞率 ≥ 80%）：</strong>
-            通關結算時若全場建築物與景物破壞率達 80% 以上，額外頒發「拆城破陣賞」豐厚靈石加成！遇擲彈怪投擲拋物線妖火罐時，務必留意地面紅色預警圈並使用「禦風翻滾」（空白鍵／Shift）迅速閃離。
+            <strong className="text-[#8c231c]">過關連鎖震垮・拆城破陣賞與夷為平地賞：</strong>
+            全數妖魔清剿瞬間，場上剩餘完好建築將自下而上連鎖轟然震垮並噴出折半靈石飛入體內！若戰中手動破壞率達 80% 贈「拆城破陣賞」，<strong className="text-[#8c231c]">100% 全手動夷平</strong> 再加贈「夷為平地賞」。遇擲彈怪丟出拋物線妖火罐時，請留意地面紅警圈並按空白鍵／Shift 禦風翻滾閃避。
           </li>
         </ul>
       </section>

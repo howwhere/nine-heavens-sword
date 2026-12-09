@@ -408,6 +408,7 @@ export default function App() {
             levelsGained: battleLevelsGainedRef.current,
             demolitionRate: result.demolitionRate,
             demolitionBonus: result.demolitionBonus,
+            fullClearBonus: result.fullClearBonus,
           });
           setPendingAscendFrom(stageId);
           if (modeSnapshot === 'bunker') {

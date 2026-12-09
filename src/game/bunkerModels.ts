@@ -70,6 +70,8 @@ export interface UvRect {
 
 export interface DestructibleSpec {
   id: number;
+  /** 所屬邏輯建築／景物群組編號（如客棧 5 區塊共用同一個 structureId） */
+  structureId: number;
   kind: DestructibleKind;
   assetKey: PropAssetKey;
   tier: BunkerCoverTier;
@@ -88,6 +90,11 @@ export interface DestructibleSpec {
   halfDepth: number;
   /** Normalized UV slice (top-left origin 0..1) inside source asset */
   uvRect: UvRect;
+  /** Whether source artwork slice is horizontally mirrored */
+  flipX?: boolean;
+  /** Whether this block holds hidden treasure shimmer cracks & guaranteed tactical drop */
+  isTreasure?: boolean;
+  treasureTone?: 'gold' | 'jade';
   /** Optional window/door openings (world X/Y bounds) where peeking enemies take aim/hit priority */
   openings: Array<{ minX: number; maxX: number; minY: number; maxY: number }>;
   /** If ALL listed supportIds are destroyed, this upper section chain-collapses! */
@@ -137,6 +144,9 @@ export interface CoverMeshBundle {
   dirtyDamageTex: boolean;
   isBackgroundLayer: boolean;
   brightness: number;
+  flipX: boolean;
+  isTreasure: boolean;
+  treasureTone: 'gold' | 'jade';
   halfWidth: number;
   halfDepth: number;
   height: number;
@@ -471,6 +481,7 @@ function renderUvSliceIntoBlockCanvas(
   sourceCanvas: HTMLCanvasElement,
   uv: UvRect,
   brightness: number,
+  flipX = false,
 ): void {
   const w = target.width;
   const h = target.height;
@@ -484,6 +495,10 @@ function renderUvSliceIntoBlockCanvas(
   ctx.save();
   if (brightness < 0.99) {
     ctx.filter = `brightness(${brightness.toFixed(2)})`;
+  }
+  if (flipX) {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
   }
   ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, w, h);
   ctx.restore();
@@ -591,6 +606,54 @@ export function redrawCoverDamage(bundle: CoverMeshBundle): void {
     ctx.beginPath();
     ctx.arc(cx, cy, crack.radius * 1.85, 0, Math.PI * 2);
     ctx.fill();
+
+    // 藏寶微光：受損出現龜裂時自裂縫透出淡金／翠玉靈寶微光
+    if (bundle.isTreasure) {
+      const isGold = bundle.treasureTone !== 'jade';
+      const glowGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        2,
+        cx,
+        cy,
+        crack.radius * 1.48,
+      );
+      glowGrad.addColorStop(
+        0,
+        isGold ? 'rgba(255, 224, 96, 0.72)' : 'rgba(72, 245, 168, 0.72)',
+      );
+      glowGrad.addColorStop(
+        0.55,
+        isGold ? 'rgba(255, 196, 48, 0.28)' : 'rgba(34, 206, 132, 0.28)',
+      );
+      glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glowGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, crack.radius * 1.48, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.strokeStyle = isGold
+        ? 'rgba(255, 236, 128, 0.92)'
+        : 'rgba(136, 255, 200, 0.92)';
+      ctx.lineWidth = bundle.damageTier >= 2 ? 2.2 : 1.6;
+      const tRand = seededRand(crack.seed);
+      for (let i = 0; i < rays; i++) {
+        const ang = (i / rays) * Math.PI * 2 + (tRand() - 0.5) * 0.45;
+        const len = crack.radius * (1.7 + tRand() * 1.55);
+        const midR = len * 0.52;
+        const mx = cx + Math.cos(ang + 0.16) * midR;
+        const my = cy + Math.sin(ang + 0.16) * midR;
+        const ex = cx + Math.cos(ang - 0.12) * len;
+        const ey = cy + Math.sin(ang - 0.12) * len;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(mx, my);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   // 2. 依序挖出全部累積破洞並為尚未鏤空的洞緣描上深焦墨輪廓
@@ -722,637 +785,661 @@ export function flushPendingCoverDamage(
   redrawCoverDamage(bundle);
 }
 
-/**
- * 建立「秘境伏魔」每關 16～18 處全場景可破壞佈局（覆蓋畫面 70%～80% 視野）：
- * - 左側雙層客棧主樓（5 區塊：1F左/中門/右、2F雙窗陽台、飛簷大屋頂，1F 全毀則 2F 與屋頂連鎖壓垮）
- * - 中央古風牌坊（3 區塊：左柱、右柱、橫匾瓦頂，雙柱全毀則橫匾連鎖壓垮）
- * - 右側街邊茶肆（2 區塊：木造店面、瓦頂，店面毀則瓦頂連鎖壓垮）
- * - 前／中景 6～8 處自然與街面物件（酒桶、古松翠竹、水墨巨岩、石燈籠）
- */
-export function buildDestructibleLayout(stage: StageConfig): DestructibleSpec[] {
-  const isOdd = stage.id % 2 === 1;
-  const shift = ((stage.id - 1) % 3) * 0.28 - 0.28; // subtle per-stage silhouette shift
+interface StructureInstancePlan {
+  assetKey: PropAssetKey;
+  layer: 'back' | 'mid' | 'front';
+  structureId: number;
+  cx: number;
+  z: number;
+  scale: number;
+  flipX: boolean;
+  isBackgroundLayer: boolean;
+}
 
-  const specs: DestructibleSpec[] = [
-    // === 左側雙層客棧主樓（5 個獨立 UV 破壞區塊）===
-    {
-      id: 1,
-      kind: 'house_1f_left',
-      assetKey: 'inn',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '客棧一樓左牆',
-      x: -11.35 + shift,
-      y: 0,
-      z: -3.9,
-      width: 3.1,
-      height: 3.15,
-      halfWidth: 1.5,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.05, v0: 0.58, u1: 0.38, v1: 0.93 },
-      openings: [{ minX: -12.3 + shift, maxX: -10.5 + shift, minY: 0.95, maxY: 2.35 }],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'window_1f',
-          hideX: -11.35 + shift,
-          hideY: 0.65,
-          hideZ: -4.6,
-          peekX: -11.3 + shift,
-          peekY: 0.88,
-          peekZ: -3.2,
-          scaleMul: 0.88,
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: -12.2 + shift,
-          hideY: 0,
-          hideZ: -4.5,
-          peekX: -13.1 + shift,
-          peekY: 0,
-          peekZ: -3.5,
-        },
-      ],
-    },
-    {
-      id: 2,
-      kind: 'house_1f_door',
-      assetKey: 'inn',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '客棧一樓正門',
-      x: -8.35 + shift,
-      y: 0,
-      z: -3.82,
-      width: 2.95,
-      height: 3.15,
-      halfWidth: 1.4,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.38, v0: 0.58, u1: 0.62, v1: 0.93 },
-      openings: [{ minX: -9.3 + shift, maxX: -7.4 + shift, minY: 0.2, maxY: 2.55 }],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'doorway_rush',
-          hideX: -8.35 + shift,
-          hideY: 0,
-          hideZ: -4.6,
-          peekX: -8.35 + shift,
-          peekY: 0,
-          peekZ: -2.6,
-          altPeekDirs: [
+const STRUCTURE_FOOTPRINT_WIDTH: Record<PropAssetKey, number> = {
+  inn: 9.4,
+  paifang: 6.9,
+  teahouse: 6.6,
+  pine_bamboo: 3.15,
+  rock: 3.05,
+  barrel: 2.1,
+  lantern: 1.85,
+};
+
+function appendStructureBlocks(
+  specs: DestructibleSpec[],
+  plan: StructureInstancePlan,
+  nextIdRef: { value: number },
+): void {
+  const { cx, z, scale, flipX, structureId, isBackgroundLayer } = plan;
+  const mx = (relX: number) => cx + (flipX ? -relX : relX) * scale;
+  const mOpen = (
+    minRelX: number,
+    maxRelX: number,
+    minRelY: number,
+    maxRelY: number,
+  ) => ({
+    minX: cx + (flipX ? -maxRelX : minRelX) * scale,
+    maxX: cx + (flipX ? -minRelX : maxRelX) * scale,
+    minY: minRelY * scale,
+    maxY: maxRelY * scale,
+  });
+  const mSpot = (
+    behavior: SpotBehavior,
+    hideRel: [number, number, number],
+    peekRel: [number, number, number],
+    scaleMul?: number,
+    altDirs?: Array<{ dx: number; dy: number; dz: number }>,
+  ): AmbushSpotSpec => ({
+    behavior,
+    hideX: mx(hideRel[0]),
+    hideY: hideRel[1] * scale,
+    hideZ: z + hideRel[2],
+    peekX: mx(peekRel[0]),
+    peekY: peekRel[1] * scale,
+    peekZ: z + peekRel[2],
+    scaleMul,
+    altPeekDirs: altDirs?.map((d) => ({
+      dx: (flipX ? -d.dx : d.dx) * scale,
+      dy: d.dy * scale,
+      dz: d.dz,
+    })),
+  });
+
+  if (plan.assetKey === 'inn') {
+    const id1fL = nextIdRef.value++;
+    const id1fD = nextIdRef.value++;
+    const id1fR = nextIdRef.value++;
+    const id2f = nextIdRef.value++;
+    const idRoof = nextIdRef.value++;
+
+    specs.push(
+      {
+        id: id1fL,
+        structureId,
+        kind: 'house_1f_left',
+        assetKey: 'inn',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '客棧一樓左牆',
+        x: mx(-3.0),
+        y: 0,
+        z,
+        width: 3.1 * scale,
+        height: 3.15 * scale,
+        halfWidth: 1.5 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.05, v0: 0.58, u1: 0.38, v1: 0.93 },
+        flipX,
+        openings: [mOpen(-3.95, -2.15, 0.95, 2.35)],
+        debrisStyle: 'wood',
+        spots: [
+          mSpot('window_1f', [-3.0, 0.65, -0.7], [-2.95, 0.88, 0.7], 0.88),
+          mSpot('alley_peek', [-3.85, 0, -0.6], [-4.75, 0, 0.4]),
+        ],
+      },
+      {
+        id: id1fD,
+        structureId,
+        kind: 'house_1f_door',
+        assetKey: 'inn',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '客棧一樓正門',
+        x: mx(0),
+        y: 0,
+        z: z + 0.08,
+        width: 2.95 * scale,
+        height: 3.15 * scale,
+        halfWidth: 1.4 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.38, v0: 0.58, u1: 0.62, v1: 0.93 },
+        flipX,
+        openings: [mOpen(-0.95, 0.95, 0.2, 2.55)],
+        debrisStyle: 'wood',
+        spots: [
+          mSpot('doorway_rush', [0, 0, -0.78], [0, 0, 1.22], undefined, [
             { dx: 0.7, dy: 0, dz: 0.3 },
             { dx: -0.7, dy: 0, dz: 0.3 },
-          ],
-        },
-      ],
-    },
-    {
-      id: 3,
-      kind: 'house_1f_right',
-      assetKey: 'inn',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '客棧一樓右牆',
-      x: -5.35 + shift,
-      y: 0,
-      z: -3.9,
-      width: 3.1,
-      height: 3.15,
-      halfWidth: 1.5,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.62, v0: 0.58, u1: 0.95, v1: 0.93 },
-      openings: [{ minX: -6.2 + shift, maxX: -4.4 + shift, minY: 0.95, maxY: 2.35 }],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'window_1f',
-          hideX: -5.35 + shift,
-          hideY: 0.65,
-          hideZ: -4.6,
-          peekX: -5.4 + shift,
-          peekY: 0.88,
-          peekZ: -3.2,
-          scaleMul: 0.88,
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: -4.6 + shift,
-          hideY: 0,
-          hideZ: -4.5,
-          peekX: -3.45 + shift,
-          peekY: 0,
-          peekZ: -3.3,
-        },
-      ],
-    },
-    {
-      id: 4,
-      kind: 'house_2f',
-      assetKey: 'inn',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '客棧二樓陽台',
-      x: -8.35 + shift,
-      y: 3.0,
-      z: -3.85,
-      width: 9.0,
-      height: 2.55,
-      halfWidth: 4.3,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.05, v0: 0.36, u1: 0.95, v1: 0.6 },
-      openings: [
-        { minX: -11.4 + shift, maxX: -9.4 + shift, minY: 3.4, maxY: 5.0 },
-        { minX: -7.2 + shift, maxX: -5.2 + shift, minY: 3.4, maxY: 5.0 },
-      ],
-      supportIds: [1, 2, 3],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'window_2f',
-          hideX: -10.4 + shift,
-          hideY: 3.3,
-          hideZ: -4.6,
-          peekX: -10.35 + shift,
-          peekY: 3.42,
-          peekZ: -3.2,
-          scaleMul: 0.86,
-        },
-        {
-          behavior: 'window_2f',
-          hideX: -6.2 + shift,
-          hideY: 3.3,
-          hideZ: -4.6,
-          peekX: -6.25 + shift,
-          peekY: 3.42,
-          peekZ: -3.2,
-          scaleMul: 0.86,
-        },
-      ],
-    },
-    {
-      id: 5,
-      kind: 'house_roof',
-      assetKey: 'inn',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '客棧飛簷大屋頂',
-      x: -8.35 + shift,
-      y: 5.42,
-      z: -3.8,
-      width: 9.4,
-      height: 3.1,
-      halfWidth: 4.5,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.05, v0: 0.08, u1: 0.95, v1: 0.37 },
-      openings: [],
-      supportIds: [4],
-      debrisStyle: 'tile',
-      spots: [
-        {
-          behavior: 'roof_ridge',
-          hideX: -10.1 + shift,
-          hideY: 5.8,
-          hideZ: -4.6,
-          peekX: -10.1 + shift,
-          peekY: 7.45,
-          peekZ: -3.55,
-          scaleMul: 0.84,
-        },
-        {
-          behavior: 'roof_ridge',
-          hideX: -6.6 + shift,
-          hideY: 5.8,
-          hideZ: -4.6,
-          peekX: -6.6 + shift,
-          peekY: 7.45,
-          peekZ: -3.55,
-          scaleMul: 0.84,
-        },
-      ],
-    },
-
-    // === 中央古風牌坊（3 個獨立 UV 破壞區塊）===
-    {
-      id: 6,
-      kind: 'paifang_left',
-      assetKey: 'paifang',
-      tier: 'medium',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '牌坊左石柱',
-      x: -0.45 + shift * 0.5,
-      y: 0,
-      z: -4.65,
-      width: 2.55,
-      height: 3.15,
-      halfWidth: 1.05,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.04, v0: 0.54, u1: 0.42, v1: 0.89 },
-      openings: [],
-      debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -0.5 + shift * 0.5,
-          hideY: 0,
-          hideZ: -5.3,
-          peekX: -1.6 + shift * 0.5,
-          peekY: 0,
-          peekZ: -4.2,
-        },
-      ],
-    },
-    {
-      id: 7,
-      kind: 'paifang_right',
-      assetKey: 'paifang',
-      tier: 'medium',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '牌坊右石柱',
-      x: 3.35 + shift * 0.5,
-      y: 0,
-      z: -4.65,
-      width: 2.55,
-      height: 3.15,
-      halfWidth: 1.05,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.58, v0: 0.54, u1: 0.96, v1: 0.89 },
-      openings: [],
-      debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: 3.35 + shift * 0.5,
-          hideY: 0,
-          hideZ: -5.3,
-          peekX: 1.65 + shift * 0.5,
-          peekY: 0,
-          peekZ: -4.0,
-        },
-      ],
-    },
-    {
-      id: 8,
-      kind: 'paifang_lintel',
-      assetKey: 'paifang',
-      tier: 'large',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '牌坊橫匾瓦頂',
-      x: 1.45 + shift * 0.5,
-      y: 2.95,
-      z: -4.6,
-      width: 6.9,
-      height: 3.25,
-      halfWidth: 3.35,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.04, v0: 0.14, u1: 0.96, v1: 0.55 },
-      openings: [],
-      supportIds: [6, 7],
-      debrisStyle: 'tile',
-      spots: [
-        {
-          behavior: 'roof_ridge',
-          hideX: 1.45 + shift * 0.5,
-          hideY: 3.8,
-          hideZ: -5.4,
-          peekX: 1.45 + shift * 0.5,
-          peekY: 5.55,
-          peekZ: -4.2,
-          scaleMul: 0.86,
-        },
-      ],
-    },
-
-    // === 右側街邊茶肆（2 個獨立 UV 破壞區塊）===
-    {
-      id: 9,
-      kind: 'teahouse_shop',
-      assetKey: 'teahouse',
-      tier: 'medium',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '街邊茶肆店面',
-      x: 9.2 - shift,
-      y: 0,
-      z: -3.55,
-      width: 6.2,
-      height: 2.85,
-      halfWidth: 2.9,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.05, v0: 0.52, u1: 0.95, v1: 0.84 },
-      openings: [{ minX: 7.4 - shift, maxX: 10.9 - shift, minY: 0.4, maxY: 2.3 }],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'window_1f',
-          hideX: 8.6 - shift,
-          hideY: 0.25,
-          hideZ: -4.3,
-          peekX: 8.6 - shift,
-          peekY: 0.72,
-          peekZ: -2.8,
-          scaleMul: 0.88,
-        },
-        {
-          behavior: 'alley_peek',
-          hideX: 10.8 - shift,
-          hideY: 0,
-          hideZ: -4.2,
-          peekX: 11.8 - shift,
-          peekY: 0,
-          peekZ: -2.8,
-        },
-      ],
-    },
-    {
-      id: 10,
-      kind: 'teahouse_roof',
-      assetKey: 'teahouse',
-      tier: 'medium',
-      category: 'building',
-      isBackgroundLayer: true,
-      label: '街邊茶肆瓦頂',
-      x: 9.2 - shift,
-      y: 2.7,
-      z: -3.5,
-      width: 6.6,
-      height: 2.75,
-      halfWidth: 3.1,
-      halfDepth: 0.45,
-      uvRect: { u0: 0.05, v0: 0.21, u1: 0.95, v1: 0.53 },
-      openings: [],
-      supportIds: [9],
-      debrisStyle: 'tile',
-      spots: [
-        {
-          behavior: 'roof_ridge',
-          hideX: 9.2 - shift,
-          hideY: 3.2,
-          hideZ: -4.3,
-          peekX: 9.2 - shift,
-          peekY: 4.95,
-          peekZ: -3.2,
-          scaleMul: 0.85,
-        },
-      ],
-    },
-
-    // === 前／中景街面與自然可破壞物件（6～8 處，覆蓋前景與兩側視線）===
-    {
-      id: 11,
-      kind: 'barrel',
-      assetKey: 'barrel',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '左前街酒桶',
-      x: -8.6,
-      y: 0,
-      z: 1.55,
-      width: 2.1,
-      height: 2.15,
-      halfWidth: 0.92,
-      halfDepth: 0.55,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -8.6,
-          hideY: 0,
-          hideZ: 0.85,
-          peekX: -7.1,
-          peekY: 0,
-          peekZ: 1.55,
-        },
-      ],
-    },
-    {
-      id: 12,
-      kind: 'lantern',
-      assetKey: 'lantern',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '左巷石燈籠',
-      x: -1.65,
-      y: 0,
-      z: 1.1,
-      width: 1.85,
-      height: 2.75,
-      halfWidth: 0.72,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -1.65,
-          hideY: 0,
-          hideZ: 0.35,
-          peekX: -0.3,
-          peekY: 0,
-          peekZ: 1.0,
-        },
-      ],
-    },
-    {
-      id: 13,
-      kind: 'pine_bamboo',
-      assetKey: 'pine_bamboo',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '中景古松翠竹',
-      x: -2.85,
-      y: 0,
-      z: -1.45,
-      width: 3.1,
-      height: 3.55,
-      halfWidth: 1.28,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'foliage',
-      spots: [
-        {
-          behavior: 'alley_peek',
-          hideX: -2.85,
-          hideY: 0,
-          hideZ: -2.2,
-          peekX: -4.2,
-          peekY: 0,
-          peekZ: -1.1,
-        },
-      ],
-    },
-    {
-      id: 14,
-      kind: 'rock',
-      assetKey: 'rock',
-      tier: 'medium',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '水墨巨岩',
-      x: 4.55,
-      y: 0,
-      z: 0.45,
-      width: 3.15,
-      height: 2.55,
-      halfWidth: 1.38,
-      halfDepth: 0.6,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: 4.55,
-          hideY: 0,
-          hideZ: -0.35,
-          peekX: 6.1,
-          peekY: 0,
-          peekZ: 0.35,
-        },
-      ],
-    },
-    {
-      id: 15,
-      kind: 'barrel',
-      assetKey: 'barrel',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '右前街酒桶',
-      x: 7.75,
-      y: 0,
-      z: 1.75,
-      width: 2.05,
-      height: 2.1,
-      halfWidth: 0.9,
-      halfDepth: 0.55,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'wood',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: 7.75,
-          hideY: 0,
-          hideZ: 1.05,
-          peekX: 6.45,
-          peekY: 0,
-          peekZ: 1.7,
-        },
-      ],
-    },
-    {
-      id: 16,
-      kind: 'pine_bamboo',
-      assetKey: 'pine_bamboo',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '東側松竹叢',
-      x: 12.6,
-      y: 0,
-      z: -1.1,
-      width: 3.15,
-      height: 3.6,
-      halfWidth: 1.3,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'foliage',
-      spots: [
-        {
-          behavior: 'alley_peek',
-          hideX: 12.2,
-          hideY: 0,
-          hideZ: -1.8,
-          peekX: 10.9,
-          peekY: 0,
-          peekZ: -0.9,
-        },
-      ],
-    },
-  ];
-
-  // 第 2, 4, 6, 8 關及奇數關微調追加第 17～18 處中景石燈籠／巨岩，達 16～18 處變化
-  if (stage.id >= 2) {
-    specs.push({
-      id: 17,
-      kind: 'lantern',
-      assetKey: 'lantern',
-      tier: 'small',
-      category: 'prop',
-      isBackgroundLayer: false,
-      label: '右巷石燈籠',
-      x: 10.65,
-      y: 0,
-      z: 0.95,
-      width: 1.8,
-      height: 2.65,
-      halfWidth: 0.72,
-      halfDepth: 0.5,
-      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
-      openings: [],
-      debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: 10.65,
-          hideY: 0,
-          hideZ: 0.25,
-          peekX: 9.3,
-          peekY: 0,
-          peekZ: 0.95,
-        },
-      ],
-    });
+          ]),
+        ],
+      },
+      {
+        id: id1fR,
+        structureId,
+        kind: 'house_1f_right',
+        assetKey: 'inn',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '客棧一樓右牆',
+        x: mx(3.0),
+        y: 0,
+        z,
+        width: 3.1 * scale,
+        height: 3.15 * scale,
+        halfWidth: 1.5 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.62, v0: 0.58, u1: 0.95, v1: 0.93 },
+        flipX,
+        openings: [mOpen(2.15, 3.95, 0.95, 2.35)],
+        debrisStyle: 'wood',
+        spots: [
+          mSpot('window_1f', [3.0, 0.65, -0.7], [2.95, 0.88, 0.7], 0.88),
+          mSpot('alley_peek', [3.75, 0, -0.6], [4.9, 0, 0.6]),
+        ],
+      },
+      {
+        id: id2f,
+        structureId,
+        kind: 'house_2f',
+        assetKey: 'inn',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '客棧二樓陽台',
+        x: mx(0),
+        y: 3.0 * scale,
+        z: z + 0.05,
+        width: 9.0 * scale,
+        height: 2.55 * scale,
+        halfWidth: 4.3 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.05, v0: 0.36, u1: 0.95, v1: 0.6 },
+        flipX,
+        openings: [
+          mOpen(-3.05, -1.05, 3.4, 5.0),
+          mOpen(1.15, 3.15, 3.4, 5.0),
+        ],
+        supportIds: [id1fL, id1fD, id1fR],
+        debrisStyle: 'wood',
+        spots: [
+          mSpot('window_2f', [-2.05, 3.3, -0.75], [-2.0, 3.42, 0.65], 0.86),
+          mSpot('window_2f', [2.15, 3.3, -0.75], [2.1, 3.42, 0.65], 0.86),
+        ],
+      },
+      {
+        id: idRoof,
+        structureId,
+        kind: 'house_roof',
+        assetKey: 'inn',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '客棧飛簷大屋頂',
+        x: mx(0),
+        y: 5.42 * scale,
+        z: z + 0.1,
+        width: 9.4 * scale,
+        height: 3.1 * scale,
+        halfWidth: 4.5 * scale,
+        halfDepth: 0.5,
+        uvRect: { u0: 0.05, v0: 0.08, u1: 0.95, v1: 0.37 },
+        flipX,
+        openings: [],
+        supportIds: [id2f],
+        debrisStyle: 'tile',
+        spots: [
+          mSpot('roof_ridge', [-1.75, 5.8, -0.8], [-1.75, 7.45, 0.25], 0.84),
+          mSpot('roof_ridge', [1.75, 5.8, -0.8], [1.75, 7.45, 0.25], 0.84),
+        ],
+      },
+    );
+    return;
   }
 
-  if (isOdd && stage.id >= 3) {
+  if (plan.assetKey === 'paifang') {
+    const idL = nextIdRef.value++;
+    const idR = nextIdRef.value++;
+    const idTop = nextIdRef.value++;
+    specs.push(
+      {
+        id: idL,
+        structureId,
+        kind: 'paifang_left',
+        assetKey: 'paifang',
+        tier: 'medium',
+        category: 'building',
+        isBackgroundLayer,
+        label: '牌坊左石柱',
+        x: mx(-1.9),
+        y: 0,
+        z,
+        width: 2.55 * scale,
+        height: 3.15 * scale,
+        halfWidth: 1.05 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.04, v0: 0.54, u1: 0.42, v1: 0.89 },
+        flipX,
+        openings: [],
+        debrisStyle: 'stone',
+        spots: [mSpot('prop_peek', [-1.95, 0, -0.65], [-3.05, 0, 0.45])],
+      },
+      {
+        id: idR,
+        structureId,
+        kind: 'paifang_right',
+        assetKey: 'paifang',
+        tier: 'medium',
+        category: 'building',
+        isBackgroundLayer,
+        label: '牌坊右石柱',
+        x: mx(1.9),
+        y: 0,
+        z,
+        width: 2.55 * scale,
+        height: 3.15 * scale,
+        halfWidth: 1.05 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.58, v0: 0.54, u1: 0.96, v1: 0.89 },
+        flipX,
+        openings: [],
+        debrisStyle: 'stone',
+        spots: [mSpot('prop_peek', [1.9, 0, -0.65], [0.2, 0, 0.65])],
+      },
+      {
+        id: idTop,
+        structureId,
+        kind: 'paifang_lintel',
+        assetKey: 'paifang',
+        tier: 'large',
+        category: 'building',
+        isBackgroundLayer,
+        label: '牌坊橫匾瓦頂',
+        x: mx(0),
+        y: 2.95 * scale,
+        z: z + 0.05,
+        width: 6.9 * scale,
+        height: 3.25 * scale,
+        halfWidth: 3.35 * scale,
+        halfDepth: 0.5,
+        uvRect: { u0: 0.04, v0: 0.14, u1: 0.96, v1: 0.55 },
+        flipX,
+        openings: [],
+        supportIds: [idL, idR],
+        debrisStyle: 'tile',
+        spots: [mSpot('roof_ridge', [0, 3.8, -0.8], [0, 5.55, 0.4], 0.86)],
+      },
+    );
+    return;
+  }
+
+  if (plan.assetKey === 'teahouse') {
+    const idShop = nextIdRef.value++;
+    const idRoof = nextIdRef.value++;
+    specs.push(
+      {
+        id: idShop,
+        structureId,
+        kind: 'teahouse_shop',
+        assetKey: 'teahouse',
+        tier: 'medium',
+        category: 'building',
+        isBackgroundLayer,
+        label: '街邊茶肆店面',
+        x: mx(0),
+        y: 0,
+        z,
+        width: 6.2 * scale,
+        height: 2.85 * scale,
+        halfWidth: 2.9 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.05, v0: 0.52, u1: 0.95, v1: 0.84 },
+        flipX,
+        openings: [mOpen(-1.8, 1.7, 0.4, 2.3)],
+        debrisStyle: 'wood',
+        spots: [
+          mSpot('window_1f', [-0.6, 0.25, -0.75], [-0.6, 0.72, 0.75], 0.88),
+          mSpot('alley_peek', [1.6, 0, -0.65], [2.6, 0, 0.75]),
+        ],
+      },
+      {
+        id: idRoof,
+        structureId,
+        kind: 'teahouse_roof',
+        assetKey: 'teahouse',
+        tier: 'medium',
+        category: 'building',
+        isBackgroundLayer,
+        label: '街邊茶肆瓦頂',
+        x: mx(0),
+        y: 2.7 * scale,
+        z: z + 0.05,
+        width: 6.6 * scale,
+        height: 2.75 * scale,
+        halfWidth: 3.1 * scale,
+        halfDepth: 0.45,
+        uvRect: { u0: 0.05, v0: 0.21, u1: 0.95, v1: 0.53 },
+        flipX,
+        openings: [],
+        supportIds: [idShop],
+        debrisStyle: 'tile',
+        spots: [mSpot('roof_ridge', [0, 3.2, -0.8], [0, 4.95, 0.3], 0.85)],
+      },
+    );
+    return;
+  }
+
+  if (plan.assetKey === 'pine_bamboo') {
+    const id = nextIdRef.value++;
     specs.push({
-      id: 18,
+      id,
+      structureId,
+      kind: 'pine_bamboo',
+      assetKey: 'pine_bamboo',
+      tier: 'small',
+      category: 'prop',
+      isBackgroundLayer,
+      label: '古松翠竹',
+      x: mx(0),
+      y: 0,
+      z,
+      width: 3.12 * scale,
+      height: 3.55 * scale,
+      halfWidth: 1.28 * scale,
+      halfDepth: 0.5,
+      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
+      flipX,
+      openings: [],
+      debrisStyle: 'foliage',
+      spots: [mSpot('alley_peek', [0, 0, -0.75], [-1.35, 0, 0.35])],
+    });
+    return;
+  }
+
+  if (plan.assetKey === 'rock') {
+    const id = nextIdRef.value++;
+    specs.push({
+      id,
+      structureId,
       kind: 'rock',
       assetKey: 'rock',
       tier: 'medium',
       category: 'prop',
-      isBackgroundLayer: false,
-      label: '左前巨岩',
-      x: -5.35,
+      isBackgroundLayer,
+      label: '水墨巨岩',
+      x: mx(0),
       y: 0,
-      z: 0.85,
-      width: 2.85,
-      height: 2.35,
-      halfWidth: 1.24,
+      z,
+      width: 3.0 * scale,
+      height: 2.45 * scale,
+      halfWidth: 1.32 * scale,
       halfDepth: 0.58,
       uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
+      flipX,
       openings: [],
       debrisStyle: 'stone',
-      spots: [
-        {
-          behavior: 'prop_peek',
-          hideX: -5.35,
-          hideY: 0,
-          hideZ: 0.1,
-          peekX: -4.0,
-          peekY: 0,
-          peekZ: 0.8,
-        },
-      ],
+      spots: [mSpot('prop_peek', [0, 0, -0.8], [1.45, 0, 0.1])],
     });
+    return;
+  }
+
+  if (plan.assetKey === 'lantern') {
+    const id = nextIdRef.value++;
+    specs.push({
+      id,
+      structureId,
+      kind: 'lantern',
+      assetKey: 'lantern',
+      tier: 'small',
+      category: 'prop',
+      isBackgroundLayer,
+      label: '青石燈籠',
+      x: mx(0),
+      y: 0,
+      z,
+      width: 1.82 * scale,
+      height: 2.7 * scale,
+      halfWidth: 0.72 * scale,
+      halfDepth: 0.5,
+      uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
+      flipX,
+      openings: [],
+      debrisStyle: 'stone',
+      spots: [mSpot('prop_peek', [0, 0, -0.7], [1.3, 0, -0.1])],
+    });
+    return;
+  }
+
+  // barrel
+  const id = nextIdRef.value++;
+  specs.push({
+    id,
+    structureId,
+    kind: 'barrel',
+    assetKey: 'barrel',
+    tier: 'small',
+    category: 'prop',
+    isBackgroundLayer,
+    label: '街面酒桶',
+    x: mx(0),
+    y: 0,
+    z,
+    width: 2.08 * scale,
+    height: 2.12 * scale,
+    halfWidth: 0.91 * scale,
+    halfDepth: 0.55,
+    uvRect: { u0: 0.04, v0: 0.04, u1: 0.96, v1: 0.96 },
+    flipX,
+    openings: [],
+    debrisStyle: 'wood',
+    spots: [mSpot('prop_peek', [0, 0, -0.7], [1.35, 0, 0])],
+  });
+}
+
+function assignRowNonOverlappingX(
+  items: Array<{ assetKey: PropAssetKey; scale: number }>,
+  minX: number,
+  maxX: number,
+  minGap: number,
+): number[] {
+  if (items.length === 0) return [];
+  const widths = items.map((it) => STRUCTURE_FOOTPRINT_WIDTH[it.assetKey] * it.scale);
+  const totalOccupied = widths.reduce((acc, w) => acc + w, 0) + Math.max(0, items.length - 1) * minGap;
+  const span = maxX - minX;
+  const rawSlack = span - totalOccupied;
+
+  // 若剛好極寬（例如兩座大客棧並排），按比例收斂間距確保絕不重疊且不溢出視野
+  const gapScale = rawSlack < 0 ? 0.55 : 1;
+  const effGap = minGap * gapScale;
+  const slack = Math.max(0, span - widths.reduce((acc, w) => acc + w, 0) - (items.length - 1) * effGap);
+
+  const weights: number[] = [];
+  let weightSum = 0;
+  for (let i = 0; i <= items.length; i++) {
+    const wt = 0.35 + Math.random();
+    weights.push(wt);
+    weightSum += wt;
+  }
+
+  const centers: number[] = [];
+  let cursor = minX + (weights[0] / weightSum) * slack;
+  for (let i = 0; i < items.length; i++) {
+    const w = widths[i];
+    centers.push(cursor + w * 0.5);
+    cursor += w + effGap + (weights[i + 1] / weightSum) * slack;
+  }
+  return centers;
+}
+
+/**
+ * v1.5.4 動態秘境抽籤佈局：
+ * 每次進入「秘境伏魔」關卡，從三層景深隨機抽取合計 **6～10 座（件）**可重複出現的建築／街面景物：
+ * - 後排大型建築區（1～2 座）：客棧（5 區連鎖）、牌坊（3 區連鎖）、茶肆（2 區連鎖）
+ * - 中景側翼掩護區（2～4 件）：茶肆、水墨巨岩、古松翠竹
+ * - 前景邊角脆性區（2～4 件）：酒桶、青石燈籠、水墨巨岩
+ * 並執行防重疊排布、重複元件水平鏡像（`flipX`）＋`±8%` 縮放變化＋深度微錯開，
+ * 同時隨機挑選 **2～3 座**標記「藏寶微光」（龜裂時透出淡金／翠玉微光，≤50% 必掉戰術法寶）。
+ */
+export function buildDestructibleLayout(_stage: StageConfig): DestructibleSpec[] {
+  const backPool: PropAssetKey[] = ['inn', 'paifang', 'teahouse'];
+  const midPool: PropAssetKey[] = ['teahouse', 'rock', 'pine_bamboo'];
+  const frontPool: PropAssetKey[] = ['barrel', 'lantern', 'rock'];
+  const pickFrom = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+
+  const backCount = Math.random() < 0.62 ? 2 : 1;
+  let midCount = 2 + Math.floor(Math.random() * 3); // 2..4
+  let frontCount = 2 + Math.floor(Math.random() * 3); // 2..4
+
+  while (backCount + midCount + frontCount > 10) {
+    if (frontCount > 2 && frontCount >= midCount) frontCount -= 1;
+    else if (midCount > 2) midCount -= 1;
+    else frontCount -= 1;
+  }
+  while (backCount + midCount + frontCount < 6) {
+    if (midCount < 4) midCount += 1;
+    else frontCount += 1;
+  }
+
+  const backKeys: PropAssetKey[] = [];
+  for (let i = 0; i < backCount; i++) {
+    backKeys.push(pickFrom(backPool));
+  }
+  // 確保後排至少有一座建築主體（若抽中全茶肆仍維持豐富度；若皆為同款則鏡像區分）
+
+  const midKeys: PropAssetKey[] = [];
+  let midTeahouses = 0;
+  for (let i = 0; i < midCount; i++) {
+    let k = pickFrom(midPool);
+    if (k === 'teahouse' && midTeahouses >= 1) {
+      k = Math.random() < 0.5 ? 'rock' : 'pine_bamboo';
+    }
+    if (k === 'teahouse') midTeahouses += 1;
+    midKeys.push(k);
+  }
+
+  const frontKeys: PropAssetKey[] = [];
+  for (let i = 0; i < frontCount; i++) {
+    frontKeys.push(pickFrom(frontPool));
+  }
+
+  const usedCount = new Map<PropAssetKey, number>();
+  const lastFlip = new Map<PropAssetKey, boolean>();
+
+  const buildRowTraits = (
+    keys: PropAssetKey[],
+    baseScaleMap?: Partial<Record<PropAssetKey, number>>,
+  ) =>
+    keys.map((assetKey) => {
+      const count = usedCount.get(assetKey) ?? 0;
+      usedCount.set(assetKey, count + 1);
+
+      const baseScale = baseScaleMap?.[assetKey] ?? 1.0;
+      const flipX =
+        count === 0
+          ? Math.random() < 0.35
+          : !(lastFlip.get(assetKey) ?? false);
+      lastFlip.set(assetKey, flipX);
+
+      // 重複素材時套用 ±8% 縮放差異（0.92..1.08）與鏡像變化避免複製感
+      const scaleJitter =
+        count === 0
+          ? 0.97 + Math.random() * 0.06
+          : count % 2 === 1
+            ? 0.92 + Math.random() * 0.04
+            : 1.03 + Math.random() * 0.05;
+
+      return {
+        assetKey,
+        scale: Number((baseScale * scaleJitter).toFixed(3)),
+        flipX,
+        repeatIndex: count,
+      };
+    });
+
+  // 後排若兩座寬體同出，略微收斂基準比例使水平餘裕充沛
+  const backTraits = buildRowTraits(
+    backKeys,
+    backCount === 2 ? { inn: 0.92, paifang: 0.95, teahouse: 0.96 } : undefined,
+  );
+  const midTraits = buildRowTraits(midKeys, { teahouse: 0.8 });
+  const frontTraits = buildRowTraits(frontKeys, { rock: 0.92 });
+
+  const backXs = assignRowNonOverlappingX(backTraits, -12.2, 12.2, 0.9);
+  const midXs = assignRowNonOverlappingX(midTraits, -11.4, 11.4, 0.75);
+  const frontXs = assignRowNonOverlappingX(frontTraits, -10.4, 10.4, 0.85);
+
+  const plans: StructureInstancePlan[] = [];
+  let nextStructureId = 1;
+
+  backTraits.forEach((tr, idx) => {
+    const baseZ = tr.assetKey === 'paifang' ? -4.65 : tr.assetKey === 'teahouse' ? -3.75 : -4.05;
+    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.32 : 0.32) : (Math.random() - 0.5) * 0.28;
+    plans.push({
+      assetKey: tr.assetKey,
+      layer: 'back',
+      structureId: nextStructureId++,
+      cx: Number(backXs[idx].toFixed(2)),
+      z: Number((baseZ + zStagger).toFixed(2)),
+      scale: tr.scale,
+      flipX: tr.flipX,
+      isBackgroundLayer: true,
+    });
+  });
+
+  midTraits.forEach((tr, idx) => {
+    const baseZ = tr.assetKey === 'teahouse' ? -1.85 : tr.assetKey === 'pine_bamboo' ? -1.25 : -0.75;
+    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.38 : 0.34) : (Math.random() - 0.5) * 0.35;
+    plans.push({
+      assetKey: tr.assetKey,
+      layer: 'mid',
+      structureId: nextStructureId++,
+      cx: Number(midXs[idx].toFixed(2)),
+      z: Number((baseZ + zStagger).toFixed(2)),
+      scale: tr.scale,
+      flipX: tr.flipX,
+      isBackgroundLayer: tr.assetKey === 'teahouse',
+    });
+  });
+
+  frontTraits.forEach((tr, idx) => {
+    const baseZ = tr.assetKey === 'barrel' ? 1.48 : tr.assetKey === 'lantern' ? 1.08 : 0.78;
+    const zStagger = tr.repeatIndex > 0 ? (idx % 2 === 0 ? -0.28 : 0.28) : (Math.random() - 0.5) * 0.25;
+    plans.push({
+      assetKey: tr.assetKey,
+      layer: 'front',
+      structureId: nextStructureId++,
+      cx: Number(frontXs[idx].toFixed(2)),
+      z: Number((baseZ + zStagger).toFixed(2)),
+      scale: tr.scale,
+      flipX: tr.flipX,
+      isBackgroundLayer: false,
+    });
+  });
+
+  const specs: DestructibleSpec[] = [];
+  const nextIdRef = { value: 1 };
+  for (const p of plans) {
+    appendStructureBlocks(specs, p, nextIdRef);
+  }
+
+  // 隨機選取 2～3 座邏輯建築／景物標記「藏寶微光」（優先選主樓門牆或中大型景物）
+  const candidateStructureIds = plans
+    .slice()
+    .sort((a, b) => {
+      const score = (k: PropAssetKey) =>
+        k === 'inn' || k === 'paifang' || k === 'teahouse' ? 0 : k === 'rock' ? 1 : 2;
+      return score(a.assetKey) - score(b.assetKey) || Math.random() - 0.5;
+    })
+    .map((p) => p.structureId);
+  const treasureGoal = Math.min(
+    candidateStructureIds.length,
+    2 + (Math.random() < 0.5 ? 1 : 0),
+  );
+
+  for (let i = 0; i < treasureGoal; i++) {
+    const sid = candidateStructureIds[i];
+    const groupBlocks = specs.filter((sp) => sp.structureId === sid);
+    const primary =
+      groupBlocks.find((sp) => sp.kind === 'house_1f_door' || sp.kind === 'teahouse_shop') ??
+      groupBlocks.find((sp) => sp.y <= 0.1) ??
+      groupBlocks[0];
+    if (primary) {
+      primary.isTreasure = true;
+      primary.treasureTone = i % 2 === 0 ? 'gold' : 'jade';
+    }
   }
 
   return specs;
@@ -1454,7 +1541,15 @@ export function createDestructibleMesh(
   const tempFallback = document.createElement('canvas');
   paintProceduralFallbackProp(tempFallback, spec.assetKey);
   const brightness = spec.isBackgroundLayer ? 0.88 : 1.0;
-  renderUvSliceIntoBlockCanvas(cardCanvas, baseCanvas, tempFallback, spec.uvRect, brightness);
+  const flipX = Boolean(spec.flipX);
+  renderUvSliceIntoBlockCanvas(
+    cardCanvas,
+    baseCanvas,
+    tempFallback,
+    spec.uvRect,
+    brightness,
+    flipX,
+  );
 
   const cardTexture = new THREE.CanvasTexture(cardCanvas);
   cardTexture.colorSpace = THREE.SRGBColorSpace;
@@ -1527,6 +1622,9 @@ export function createDestructibleMesh(
     dirtyDamageTex: false,
     isBackgroundLayer: spec.isBackgroundLayer,
     brightness,
+    flipX,
+    isTreasure: Boolean(spec.isTreasure),
+    treasureTone: spec.treasureTone ?? 'gold',
     halfWidth: spec.halfWidth,
     halfDepth: spec.halfDepth,
     height: spec.height,
@@ -1537,7 +1635,14 @@ export function createDestructibleMesh(
 
   // Load real flood-filled cutout image and paint this block's UV slice
   void loadCutoutInkTexture(spec.assetKey).then((sourceCanvas) => {
-    renderUvSliceIntoBlockCanvas(cardCanvas, baseCanvas, sourceCanvas, spec.uvRect, brightness);
+    renderUvSliceIntoBlockCanvas(
+      cardCanvas,
+      baseCanvas,
+      sourceCanvas,
+      spec.uvRect,
+      brightness,
+      flipX,
+    );
     // Re-apply all accumulated cracks & holes if player hit this block before load settled
     if (bundle.holes.length > 0 || bundle.cracks.length > 0 || bundle.damageTier > 0) {
       redrawCoverDamage(bundle);

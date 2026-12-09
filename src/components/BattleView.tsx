@@ -214,6 +214,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const [lastDemolition, setLastDemolition] = useState<{
     rate: number;
     bonus: number;
+    fullClearBonus: number;
   } | null>(null);
   const [damageFlashKey, setDamageFlashKey] = useState(0);
   const [bossBannerName, setBossBannerName] = useState<string | null>(null);
@@ -498,6 +499,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
           setLastDemolition({
             rate: result.demolitionRate ?? 0,
             bonus: result.demolitionBonus ?? 0,
+            fullClearBonus: result.fullClearBonus ?? 0,
           });
         }
         callbacksRef.current.onStageClear(result);
@@ -1302,6 +1304,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
             {isBunker && lastDemolition && lastDemolition.bonus > 0 && (
               <div className="mt-1 px-2.5 py-0.5 bg-[#A83226]/90 border border-[#f5dfa9]/70 text-xs font-bold text-[#fff1c9] tracking-[0.14em] inline-block">
                 拆城破陣賞！（破壞率 {Math.round(lastDemolition.rate * 100)}% · 額外靈石 +{lastDemolition.bonus}）
+              </div>
+            )}
+            {isBunker && lastDemolition && lastDemolition.fullClearBonus > 0 && (
+              <div className="mt-1 px-2.5 py-0.5 bg-[#6e4711]/95 border border-[#ffe27a] text-xs font-bold text-[#fff5c4] tracking-[0.14em] inline-block ml-1">
+                夷為平地賞！（全場 100% 手動拆毀 · 額外靈石 +{lastDemolition.fullClearBonus}）
               </div>
             )}
             <div className="text-xs text-[#e0cca3] mt-1 tracking-[0.2em]">
