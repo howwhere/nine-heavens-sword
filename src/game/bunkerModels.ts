@@ -119,6 +119,7 @@ export interface CoverMeshBundle {
   body: THREE.Group;
   cardMesh: THREE.Mesh;
   cardMat: THREE.MeshBasicMaterial;
+  clipPlane: THREE.Plane;
   cardTexture: THREE.CanvasTexture;
   cardCanvas: HTMLCanvasElement;
   cardCtx: CanvasRenderingContext2D;
@@ -146,6 +147,7 @@ export interface CoverMeshBundle {
 
 export interface BunkerGalleryTextures {
   courtyardRoad: THREE.CanvasTexture;
+  dustCloud: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -401,6 +403,41 @@ export function loadCutoutInkTexture(key: PropAssetKey): Promise<HTMLCanvasEleme
   return promise;
 }
 
+function createDustCloudTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // 多層柔邊徑向暈染構成水墨赭灰塵霧朵，兼顧淺底與暗夜場景辨識度
+  const puffs: Array<[number, number, number, number]> = [
+    [64, 66, 56, 0.92],
+    [44, 62, 36, 0.72],
+    [86, 62, 34, 0.72],
+    [64, 46, 38, 0.78],
+  ];
+  for (const [px, py, rad, alpha] of puffs) {
+    const grad = ctx.createRadialGradient(px, py, rad * 0.12, px, py, rad);
+    grad.addColorStop(0, `rgba(178, 165, 146, ${(0.88 * alpha).toFixed(2)})`);
+    grad.addColorStop(0.45, `rgba(132, 121, 106, ${(0.62 * alpha).toFixed(2)})`);
+    grad.addColorStop(0.78, `rgba(74, 66, 58, ${(0.24 * alpha).toFixed(2)})`);
+    grad.addColorStop(1, 'rgba(60, 54, 48, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
 /** Pre-warm all 7 cutout ink textures when entering bunker mode. */
 export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryTextures {
   const c = document.createElement('canvas');
@@ -408,6 +445,7 @@ export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryT
   c.height = 64;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  const dustCloud = createDustCloudTexture();
 
   (Object.keys(PROP_ASSET_URLS) as PropAssetKey[]).forEach((k) => {
     void loadCutoutInkTexture(k);
@@ -415,7 +453,11 @@ export function createBunkerGalleryTextures(_stage: StageConfig): BunkerGalleryT
 
   return {
     courtyardRoad: tex,
-    dispose: () => tex.dispose(),
+    dustCloud,
+    dispose: () => {
+      tex.dispose();
+      dustCloud.dispose();
+    },
   };
 }
 
@@ -1421,12 +1463,15 @@ export function createDestructibleMesh(
   cardTexture.magFilter = THREE.LinearFilter;
   cardTexture.generateMipmaps = false;
 
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
   const cardMat = regMat(
     new THREE.MeshBasicMaterial({
       map: cardTexture,
       transparent: true,
       alphaTest: 0.08,
       side: THREE.DoubleSide,
+      clippingPlanes: [clipPlane],
     }),
   );
 
@@ -1455,6 +1500,7 @@ export function createDestructibleMesh(
   }
 
   const rubbleGroup = buildSmokingRubbleGroup(spec, regGeo, regMat);
+  rubbleGroup.position.y = -spec.y;
   rubbleGroup.visible = false;
   group.add(rubbleGroup);
 
@@ -1463,6 +1509,7 @@ export function createDestructibleMesh(
     body,
     cardMesh,
     cardMat,
+    clipPlane,
     cardTexture,
     cardCanvas,
     cardCtx,

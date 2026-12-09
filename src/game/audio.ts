@@ -39,7 +39,7 @@ class SoundEngine {
     }
 
     if (!this.noiseBuffer && this.ctx) {
-      const len = Math.floor(this.ctx.sampleRate * 0.6);
+      const len = Math.floor(this.ctx.sampleRate * 1.0);
       const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < len; i++) {
@@ -735,38 +735,99 @@ class SoundEngine {
     });
   }
 
-  /** 建築木石壓垮坍塌聲 */
-  public playBuildingCollapse(): void {
+  /** 建築木石壓垮坍塌聲：依物件體積（large / medium / small）產生分級多層次轟隆與木石斷裂聲 */
+  public playBuildingCollapse(tier: 'large' | 'medium' | 'small' = 'large'): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
 
     const now = ctx.currentTime;
-    const thud = ctx.createOscillator();
-    thud.type = 'triangle';
-    thud.frequency.setValueAtTime(98, now);
-    thud.frequency.exponentialRampToValueAtTime(28, now + 0.45);
-    const tg = ctx.createGain();
-    tg.gain.setValueAtTime(0.28, now);
-    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-    thud.connect(tg);
-    tg.connect(ctx.destination);
-    thud.start(now);
-    thud.stop(now + 0.5);
 
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
+    if (tier === 'small') {
+      // 小型酒桶／石燈籠／松竹：短促有力的木桶／石柱碎裂衝擊聲
+      const thud = ctx.createOscillator();
+      thud.type = 'triangle';
+      thud.frequency.setValueAtTime(145, now);
+      thud.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.22, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      thud.connect(tg);
+      tg.connect(ctx.destination);
+      thud.start(now);
+      thud.stop(now + 0.21);
+
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.4, now);
+      bp.frequency.setValueAtTime(1480, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.22);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.2, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      crack.connect(bp);
+      bp.connect(cg);
+      cg.connect(ctx.destination);
+      crack.start(now);
+      crack.stop(now + 0.26);
+      return;
+    }
+
+    const isLarge = tier === 'large';
+
+    // 1. 重低音地基震動（90Hz -> 28Hz 沉降長鳴）
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(isLarge ? 90 : 98, now);
+    subOsc.frequency.exponentialRampToValueAtTime(28, now + 0.72);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(isLarge ? 0.38 : 0.27, now + 0.03);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+    subOsc.connect(subGain);
+    subGain.connect(ctx.destination);
+    subOsc.start(now);
+    subOsc.stop(now + 0.78);
+
+    // 2. 低通濾波動態滾落噪訊（180Hz -> 45Hz，模擬磚瓦滾落與土地轟鳴）
+    const rumble = ctx.createBufferSource();
+    rumble.buffer = this.noiseBuffer;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(950, now);
-    lp.frequency.exponentialRampToValueAtTime(240, now + 0.45);
+    lp.Q.setValueAtTime(1.15, now);
+    lp.frequency.setValueAtTime(isLarge ? 180 : 210, now);
+    lp.frequency.exponentialRampToValueAtTime(45, now + 0.75);
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.24, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-    noise.connect(lp);
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(isLarge ? 0.34 : 0.24, now + 0.04);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+    rumble.connect(lp);
     lp.connect(ng);
     ng.connect(ctx.destination);
-    noise.start(now);
-    noise.stop(now + 0.5);
+    rumble.start(now);
+    rumble.stop(now + 0.78);
+
+    // 3. 2～3 段交錯尖銳木樑斷裂／瓦片碎裂瞬態衝擊
+    const snapOffsets = isLarge ? [0.06, 0.23, 0.43] : [0.06, 0.27];
+    snapOffsets.forEach((offset, idx) => {
+      const t = now + offset;
+      const snapNoise = ctx.createBufferSource();
+      snapNoise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.8, t);
+      bp.frequency.setValueAtTime(1650 - idx * 240, t);
+      bp.frequency.exponentialRampToValueAtTime(480, t + 0.11);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime((isLarge ? 0.22 : 0.16) * (1 - idx * 0.15), t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      snapNoise.connect(bp);
+      bp.connect(sg);
+      sg.connect(ctx.destination);
+      snapNoise.start(t);
+      snapNoise.stop(t + 0.14);
+    });
   }
 }
 

@@ -83,6 +83,8 @@ import {
 const BUNKER_PLAYER_HALF_X = 9.4;
 const STATIC_CAM_POS = new THREE.Vector3(0, 3.65, 17.5);
 const STATIC_CAM_LOOK = new THREE.Vector3(0, 3.15, -7.8);
+const COVER_COLLAPSE_DURATION = 0.65;
+const COVER_CHAIN_STAGGER_SEC = 0.12;
 
 export interface BunkerHudMeta {
   waveCurrent: number;
@@ -122,6 +124,11 @@ interface ActiveCover {
   destroyed: boolean;
   collapsing: boolean;
   collapseTimer: number;
+  collapseSinkDist: number;
+  collapseDustRemaining: number;
+  collapseDustTotal: number;
+  collapseDustAccum: number;
+  collapseChipAccum: number;
   rubbleTimer: number;
   fadingOut: boolean;
   fadeTimer: number;
@@ -292,6 +299,19 @@ interface ActiveShockRing {
   age: number;
   life: number;
   maxScale: number;
+}
+
+interface ActiveDustCloud {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  velX: number;
+  velY: number;
+  velZ: number;
+  age: number;
+  life: number;
+  startScale: number;
+  endScale: number;
+  baseOpacity: number;
 }
 
 const _v1 = new THREE.Vector3();
@@ -505,6 +525,9 @@ export class BunkerBattleEngine {
   private swordRecoil = 0;
   private fireKick = 0;
   private shakeIntensity = 0;
+  private quakeTimer = 0;
+  private quakeDuration = 0.55;
+  private quakeAmp = 0;
 
   private combo = 0;
   private bossCoreWasExposed = false;
@@ -555,6 +578,7 @@ export class BunkerBattleEngine {
   private lightningBolts: ActiveLightningBolt[] = [];
   private particles: ActiveParticle[] = [];
   private shockRings: ActiveShockRing[] = [];
+  private dustClouds: ActiveDustCloud[] = [];
 
   private width = 1;
   private height = 1;
@@ -660,6 +684,7 @@ export class BunkerBattleEngine {
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true;
     this.renderer.setSize(this.width, this.height, false);
     this.container.appendChild(this.renderer.domElement);
 
@@ -821,6 +846,11 @@ export class BunkerBattleEngine {
         destroyed: false,
         collapsing: false,
         collapseTimer: 0,
+        collapseSinkDist: spec.height * 1.08,
+        collapseDustRemaining: 0,
+        collapseDustTotal: 0,
+        collapseDustAccum: 0,
+        collapseChipAccum: 0,
         rubbleTimer: 0,
         fadingOut: false,
         fadeTimer: 0,
@@ -855,6 +885,8 @@ export class BunkerBattleEngine {
     this.screenShake = settings.screenShake;
     if (!this.screenShake) {
       this.shakeIntensity = 0;
+      this.quakeTimer = 0;
+      this.quakeAmp = 0;
     }
     const prevAuto = this.autoFireToggle;
     this.autoFireToggle = settings.autoFireToggle;
@@ -2083,12 +2115,46 @@ export class BunkerBattleEngine {
 
       if (c.collapsing) {
         c.collapseTimer -= dt;
-        const p = 1 - Math.max(0, c.collapseTimer / 0.44);
-        c.bundle.body.position.y = -p * (c.spec.height * 0.76);
-        c.bundle.body.rotation.z = (c.id % 2 === 0 ? 1 : -1) * p * 0.18;
-        c.bundle.body.scale.y = Math.max(0.1, 1 - p * 0.86);
-        c.bundle.body.position.x = Math.sin(t * 62 + c.id) * 0.14 * (1 - p);
+        const p = 1 - Math.max(0, c.collapseTimer / COVER_COLLAPSE_DURATION);
+        // 沿 -Y 軸加速沉入地基裁切面，保留完整輪廓比例以呈現真實切底沉降感
+        const accelSink = p * p * 0.72 + p * 0.28;
+        c.bundle.body.position.y = -accelSink * c.collapseSinkDist;
+        c.bundle.body.scale.y = 1;
+        const tremorAmp =
+          c.spec.tier === 'large' ? 0.28 : c.spec.tier === 'medium' ? 0.2 : 0.13;
+        c.bundle.body.position.x =
+          Math.sin(t * 58 + c.id * 1.7) * tremorAmp * (1 - p);
+        c.bundle.body.rotation.z =
+          (c.id % 2 === 0 ? 1 : -1) * p * 0.11 +
+          Math.sin(t * 42 + c.id) * 0.035 * (1 - p);
+
+        if (c.collapseDustRemaining > 0) {
+          const rate = c.collapseDustTotal / (COVER_COLLAPSE_DURATION * 0.85);
+          c.collapseDustAccum += dt * rate;
+          while (c.collapseDustAccum >= 1 && c.collapseDustRemaining > 0) {
+            c.collapseDustAccum -= 1;
+            c.collapseDustRemaining -= 1;
+            this.spawnCoverBaseDust(c);
+          }
+        }
+
+        c.collapseChipAccum += dt;
+        if (c.collapseChipAccum >= 0.11) {
+          c.collapseChipAccum = 0;
+          const chipY = c.bundle.clipPlane.constant === 0 ? 0.45 : c.spec.y + 0.45;
+          _v1.set(
+            c.spec.x + (Math.random() - 0.5) * c.spec.width * 0.65,
+            chipY,
+            c.spec.z + 0.35,
+          );
+          this.spawnBurst(_v1, 2, c.spec.debrisStyle, 6.4, true);
+        }
+
         if (c.collapseTimer <= 0) {
+          while (c.collapseDustRemaining > 0) {
+            c.collapseDustRemaining -= 1;
+            this.spawnCoverBaseDust(c);
+          }
           c.collapsing = false;
           c.bundle.body.visible = false;
           c.bundle.rubbleGroup.visible = true;
@@ -2116,7 +2182,7 @@ export class BunkerBattleEngine {
         } else {
           c.fadeTimer -= dt;
           const p = 1 - Math.max(0, c.fadeTimer / 0.28);
-          c.bundle.rubbleGroup.position.y = -p * 0.35;
+          c.bundle.rubbleGroup.position.y = -c.spec.y - p * 0.35;
           c.bundle.rubbleGroup.scale.setScalar(Math.max(0.05, 1 - p * 0.7));
           if (c.fadeTimer <= 0) {
             this.scene.remove(c.bundle.group);
@@ -2458,6 +2524,58 @@ export class BunkerBattleEngine {
     this.pickups.splice(index, 1);
   }
 
+  private triggerTieredEarthquake(tier: 'large' | 'medium' | 'small'): void {
+    const dur = tier === 'large' ? 0.55 : tier === 'medium' ? 0.35 : 0.15;
+    const amp = tier === 'large' ? 0.48 : tier === 'medium' ? 0.28 : 0.13;
+    if (!this.screenShake) return;
+    this.quakeTimer = Math.max(this.quakeTimer, dur);
+    this.quakeDuration = Math.max(this.quakeDuration, dur);
+    this.quakeAmp = Math.max(this.quakeAmp, amp);
+  }
+
+  private spawnCoverBaseDust(cover: ActiveCover): void {
+    const cap = this.isSoftwareGl ? 36 : 72;
+    if (this.dustClouds.length >= cap) return;
+
+    const baseGroundY = cover.bundle.clipPlane.constant === 0 ? 0 : cover.spec.y;
+    const spreadX = Math.max(1.2, cover.spec.width * 0.48);
+    const tierScale =
+      cover.spec.tier === 'large' ? 1.25 : cover.spec.tier === 'medium' ? 1.0 : 0.74;
+
+    const mat = new THREE.SpriteMaterial({
+      map: this.galleryTex.dustCloud,
+      color: 0xe6ddd0,
+      transparent: true,
+      opacity: 0.74,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const dx = (Math.random() - 0.5) * spreadX * 2;
+    sprite.position.set(
+      cover.spec.x + dx,
+      baseGroundY + 0.32 + Math.random() * 0.52,
+      cover.spec.z + 0.36 + (Math.random() - 0.5) * 0.35,
+    );
+    const startScale = (1.35 + Math.random() * 0.75) * tierScale;
+    sprite.scale.set(startScale, startScale * 0.86, 1);
+    sprite.renderOrder = 8;
+    this.scene.add(sprite);
+
+    const outDir = dx >= 0 ? 1 : -1;
+    this.dustClouds.push({
+      sprite,
+      mat,
+      velX: outDir * (0.9 + Math.random() * 1.45),
+      velY: 1.15 + Math.random() * 1.35,
+      velZ: 0.45 + Math.random() * 0.75,
+      age: 0,
+      life: 0.72 + Math.random() * 0.36,
+      startScale,
+      endScale: startScale * (1.85 + Math.random() * 0.55),
+      baseOpacity: 0.68 + Math.random() * 0.14,
+    });
+  }
+
   private triggerCoverCollapse(
     cover: ActiveCover,
     hitPos: THREE.Vector3,
@@ -2466,28 +2584,57 @@ export class BunkerBattleEngine {
     if (cover.destroyed) return;
     cover.destroyed = true;
     cover.collapsing = true;
-    cover.collapseTimer = 0.44;
+    cover.collapseTimer = COVER_COLLAPSE_DURATION;
     cover.rubbleTimer = 1.6;
     cover.slots.fill(null);
 
-    const isBig = cover.spec.category === 'building';
-    if (isBig) {
-      soundEngine.playBuildingCollapse();
+    // 若上層區塊下方的支撐結構已全毀（或本身落地），水平裁切面貼齊地面 y = 0 並一路墜沉切齊消失
+    const hasIntactSupport = Boolean(
+      cover.spec.supportIds &&
+        cover.spec.supportIds.some((sid) => !this.coverById.get(sid)?.destroyed),
+    );
+    if (cover.spec.y > 0.1 && hasIntactSupport) {
+      cover.bundle.clipPlane.constant = -cover.spec.y;
+      cover.collapseSinkDist = cover.spec.height * 1.08;
     } else {
-      soundEngine.playCoverHit(true);
+      cover.bundle.clipPlane.constant = 0;
+      cover.collapseSinkDist = cover.spec.y + cover.spec.height * 1.08;
     }
 
+    const totalDust = this.isSoftwareGl
+      ? cover.spec.tier === 'large'
+        ? 10
+        : cover.spec.tier === 'medium'
+          ? 8
+          : 6
+      : cover.spec.tier === 'large'
+        ? 16
+        : cover.spec.tier === 'medium'
+          ? 13
+          : 10;
+    const initialBurst = Math.min(totalDust, cover.spec.tier === 'small' ? 3 : 5);
+    cover.collapseDustTotal = totalDust;
+    cover.collapseDustRemaining = totalDust - initialBurst;
+    cover.collapseDustAccum = 0;
+    cover.collapseChipAccum = 0;
+    for (let i = 0; i < initialBurst; i++) {
+      this.spawnCoverBaseDust(cover);
+    }
+
+    soundEngine.playBuildingCollapse(cover.spec.tier);
+    this.triggerTieredEarthquake(cover.spec.tier);
+
+    const isBig = cover.spec.category === 'building';
     const debris = cover.spec.debrisStyle;
     const center = new THREE.Vector3(
       cover.spec.x,
       cover.spec.y + cover.spec.height * 0.48,
       cover.spec.z + 0.5,
     );
-    this.spawnFireballExplosion(isBig ? center : hitPos, isBig ? 1.25 : 0.85);
-    this.spawnBurst(center, isBig ? 22 : 14, debris, isBig ? 10.5 : 8.2, true);
-    this.spawnBurst(center, isBig ? 14 : 9, 'ink', 7.8);
-    this.spawnShockRing(center, isBig ? 5.8 : 3.6, 0xff8a30);
-    this.shakeIntensity = Math.max(this.shakeIntensity, isBig ? 0.44 : 0.24);
+    this.spawnFireballExplosion(isBig ? center : hitPos, isBig ? 1.15 : 0.8);
+    this.spawnBurst(center, isBig ? 20 : 12, debris, isBig ? 10.2 : 8.0, true);
+    this.spawnBurst(center, isBig ? 12 : 8, 'ink', 7.4);
+    this.spawnShockRing(center, isBig ? 5.6 : 3.4, 0xff8a30);
 
     if (isChainCollapse) {
       this.emitFloatingTextAtWorld(center, '樓閣傾塌！', 'fury');
@@ -2531,7 +2678,7 @@ export class BunkerBattleEngine {
       }
     }
 
-    // Check structural supportIds via Map lookup (1-based IDs!)
+    // Check structural supportIds via Map lookup (0.12s 階梯連鎖延遲：二樓 0.12s、飛簷屋頂 0.24s)
     for (const other of this.covers) {
       if (
         !other.destroyed &&
@@ -2543,7 +2690,7 @@ export class BunkerBattleEngine {
           (sid) => this.coverById.get(sid)?.destroyed,
         );
         if (allSupportsGone) {
-          other.pendingCollapseDelay = 0.22;
+          other.pendingCollapseDelay = COVER_CHAIN_STAGGER_SEC;
         }
       }
     }
@@ -3897,14 +4044,59 @@ export class BunkerBattleEngine {
       r.mesh.scale.setScalar(0.5 + p * r.maxScale);
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.85;
     }
+
+    for (let i = this.dustClouds.length - 1; i >= 0; i--) {
+      const d = this.dustClouds[i];
+      d.age += dt;
+      if (d.age >= d.life) {
+        this.scene.remove(d.sprite);
+        d.mat.dispose();
+        this.dustClouds.splice(i, 1);
+        continue;
+      }
+      const p = d.age / d.life;
+      const drag = Math.max(0.18, 1 - p * 0.72);
+      d.sprite.position.x += d.velX * drag * dt;
+      d.sprite.position.y += d.velY * drag * dt;
+      d.sprite.position.z += d.velZ * drag * dt;
+      const sc = d.startScale + (d.endScale - d.startScale) * Math.pow(p, 0.7);
+      d.sprite.scale.set(sc, sc * 0.84, 1);
+      d.mat.opacity =
+        p < 0.16
+          ? (p / 0.16) * d.baseOpacity
+          : (1 - (p - 0.16) / 0.84) * d.baseOpacity;
+    }
   }
 
   private updateStaticCamera(dt: number): void {
     this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 12, dt);
+
+    let qx = 0;
+    let qy = 0;
+    if (this.quakeTimer > 0) {
+      this.quakeTimer = Math.max(0, this.quakeTimer - dt);
+      if (this.screenShake) {
+        const qp = this.quakeTimer / Math.max(0.01, this.quakeDuration);
+        const decay = Math.exp(-2.8 * (1 - qp)) * qp;
+        const env = this.quakeAmp * decay;
+        qx =
+          (Math.sin(this.elapsed * 34) * 0.65 + (Math.random() - 0.5) * 0.7) *
+          env;
+        qy =
+          (Math.cos(this.elapsed * 46) * 0.75 + (Math.random() - 0.5) * 0.65) *
+          env *
+          0.86;
+      }
+      if (this.quakeTimer <= 0) {
+        this.quakeAmp = 0;
+      }
+    }
+
     const activeShake = this.screenShake ? this.shakeIntensity : 0;
-    const sx = activeShake > 0.002 ? (Math.random() - 0.5) * activeShake : 0;
+    const sx =
+      qx + (activeShake > 0.002 ? (Math.random() - 0.5) * activeShake : 0);
     const sy =
-      activeShake > 0.002 ? (Math.random() - 0.5) * activeShake * 0.72 : 0;
+      qy + (activeShake > 0.002 ? (Math.random() - 0.5) * activeShake * 0.72 : 0);
     this.camera.position.set(
       STATIC_CAM_POS.x + sx,
       STATIC_CAM_POS.y + sy,
@@ -4059,6 +4251,12 @@ export class BunkerBattleEngine {
       (r.mesh.material as THREE.Material).dispose();
     }
     this.shockRings = [];
+
+    for (const d of this.dustClouds) {
+      this.scene.remove(d.sprite);
+      d.mat.dispose();
+    }
+    this.dustClouds = [];
 
     this.particleGeo.dispose();
     this.plankGeo.dispose();
