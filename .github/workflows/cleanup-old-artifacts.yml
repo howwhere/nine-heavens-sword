@@ -1,0 +1,26 @@
+name: 手動清理舊版 Artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 刪除舊版 Artifacts（保留最新 1 份）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "/repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            | jq -r '[.[].artifacts[]? | select(.expired == false)] | sort_by(.created_at) | reverse | .[1:][] | "\(.id)\t\(.name)\t\(.created_at)"' \
+            | while IFS=$'\t' read -r id name created_at; do
+                if [ -n "$id" ]; then
+                  echo "刪除舊檔: $name (ID: $id, 時間: $created_at)"
+                  gh api -X DELETE "/repos/${{ github.repository }}/actions/artifacts/$id"
+                fi
+              done
+          echo "清理完成！"
